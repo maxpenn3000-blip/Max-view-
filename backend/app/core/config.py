@@ -1,0 +1,56 @@
+"""Runtime configuration. All secrets come from the environment and stay server-side."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TV_", env_file=".env", extra="ignore")
+
+    env: str = "development"
+    database_url: str = "postgresql+asyncpg://traderview:devpass@localhost:5432/traderview"
+    redis_url: str = "redis://localhost:6379/0"
+
+    # Single-user auth. The password hash is produced by `python -m app.core.security hash`.
+    secret_key: SecretStr = Field(default=SecretStr(""), description="HMAC key for sessions")
+    owner_password_hash: SecretStr = SecretStr("")
+    session_ttl_hours: int = 12
+    cookie_secure: bool = False  # set true behind HTTPS
+    login_attempts_per_minute: int = 10
+
+    worker_heartbeat_seconds: float = 5.0
+    worker_stale_after_seconds: float = 20.0
+
+    # Provider credentials (never sent to the browser; only "configured: yes/no" is exposed).
+    oanda_api_token: SecretStr = SecretStr("")
+    oanda_environment: str = "practice"  # practice | live (live = data only; we never trade)
+    alpaca_key_id: SecretStr = SecretStr("")
+    alpaca_secret_key: SecretStr = SecretStr("")
+    fred_api_key: SecretStr = SecretStr("")
+    eia_api_key: SecretStr = SecretStr("")
+    finnhub_api_key: SecretStr = SecretStr("")
+    # Paid providers: adapters exist, disabled until the owner approves and adds a key.
+    massive_api_key: SecretStr = SecretStr("")
+    databento_api_key: SecretStr = SecretStr("")
+
+    def require_secrets(self) -> None:
+        missing = [
+            n for n, v in (("TV_SECRET_KEY", self.secret_key),
+                           ("TV_OWNER_PASSWORD_HASH", self.owner_password_hash))
+            if not v.get_secret_value()
+        ]
+        if missing:
+            raise RuntimeError(
+                f"Missing required settings: {', '.join(missing)}. Run scripts/init-env.sh."
+            )
+        if len(self.secret_key.get_secret_value()) < 32:
+            raise RuntimeError("TV_SECRET_KEY must be at least 32 characters")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,7 +1,7 @@
 # TraderView — Milestone 1: Research, Architecture & Technical Specification
 
-Status: **DRAFT — awaiting owner approval.** Nothing in this document has been
-committed to yet: no paid services enabled, no tools installed, no code written.
+Status: **Approved 2026-12-12** (US resident · Vite + React + TypeScript · Tier 0 free data ·
+REA optional on the owner's computer). Milestone 2 implemented: see `docs/STATUS.md`.
 
 Research date: 2026-12-12. Prices and terms marked *(unverified)* came from
 third-party aggregators and must be confirmed on the vendor's own pricing page
@@ -73,7 +73,7 @@ Lightweight Charts *primitives*. That is real work and is scheduled in Milestone
 ## 3. Market-data provider comparison
 
 Every quote and candle in the system carries `source`, `feed_class`
-(`live | delayed | eod | simulated`), `delay_seconds` and `as_of`. The UI always shows a
+(`realtime | delayed | historical | simulated`), `delay_seconds` and `as_of`. The UI always shows a
 badge. Missing data is shown as missing — never interpolated or synthesised.
 
 | Asset class | Recommended start (free) | Upgrade path | Notes |

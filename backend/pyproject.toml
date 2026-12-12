@@ -1,0 +1,81 @@
+[project]
+name = "traderview-backend"
+version = "0.2.0"
+description = "TraderView backend: market data, analysis, paper execution (paper-only)"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.168,<1",
+  "uvicorn[standard]>=0.56",
+  "pydantic>=2.14,<3",
+  "pydantic-settings>=2.16",
+  "sqlalchemy[asyncio]>=2.1,<3",
+  "asyncpg>=0.32",
+  "alembic>=1.20",
+  "redis>=8.2",
+  "httpx>=0.29",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=9.2",
+  "pytest-asyncio>=1.5",
+  "hypothesis>=6.170",
+  "ruff>=0.17",
+  "import-linter>=2.17",
+  "websockets>=17",
+]
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+markers = ["integration: needs PostgreSQL and Redis (TEST_DATABASE_URL, TEST_REDIS_URL)"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "ASYNC", "S"]
+ignore = ["S101", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S311", "S603"]  # fixed test commands; seeded RNG
+
+# Architecture boundaries (enforced in CI with `lint-imports`).
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Analysis modules are pure: no I/O layers, no execution or risk"
+type = "forbidden"
+source_modules = ["app.ta", "app.intel"]
+forbidden_modules = ["app.execution", "app.risk", "app.persistence", "app.api", "app.realtime", "app.marketdata", "sqlalchemy", "redis", "httpx", "fastapi"]
+
+[[tool.importlinter.contracts]]
+name = "Domain model depends on nothing inside the app"
+type = "forbidden"
+source_modules = ["app.domain"]
+forbidden_modules = ["app.api", "app.persistence", "app.marketdata", "app.execution", "app.risk", "app.realtime", "app.worker", "app.catalog", "app.core"]
+
+[[tool.importlinter.contracts]]
+name = "Market data never touches execution or risk"
+type = "forbidden"
+source_modules = ["app.marketdata"]
+forbidden_modules = ["app.execution", "app.risk", "app.api"]
+
+[[tool.importlinter.contracts]]
+name = "Only the risk engine may call the execution layer"
+type = "forbidden"
+source_modules = ["app.api", "app.worker", "app.marketdata", "app.intel", "app.ta", "app.journal", "app.news"]
+forbidden_modules = ["app.execution"]
+allow_indirect_imports = true  # they may reach it only *through* app.risk
