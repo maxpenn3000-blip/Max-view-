@@ -23,6 +23,7 @@ from app.core.security import hash_password
 BACKEND = Path(__file__).resolve().parents[2]
 PASSWORD = "integration-test-password"
 FAKE_OANDA_TOKEN = "oanda-token-that-must-never-leak-123"
+FAKE_OANDA_ACCOUNT = "101-004-0000000-001"
 
 DB_URL = os.environ.get("TEST_DATABASE_URL")
 REDIS_URL = os.environ.get("TEST_REDIS_URL")
@@ -44,7 +45,10 @@ def _env() -> dict[str, str]:
         "TV_SECRET_KEY": "s" * 48, "TV_OWNER_PASSWORD_HASH": hash_password(PASSWORD),
         "TV_WORKER_HEARTBEAT_SECONDS": "0.5", "TV_WORKER_STALE_AFTER_SECONDS": "5",
         "TV_LOGIN_ATTEMPTS_PER_MINUTE": "1000",
-        "TV_OANDA_API_TOKEN": FAKE_OANDA_TOKEN, "ALEMBIC_DATABASE_URL": DB_URL or "",
+        # Deterministic tests drive their own QuoteHub; the shared worker stays quiet.
+        "TV_WORKER_QUOTES": "false",
+        "TV_OANDA_API_TOKEN": FAKE_OANDA_TOKEN, "TV_OANDA_ACCOUNT_ID": FAKE_OANDA_ACCOUNT,
+        "ALEMBIC_DATABASE_URL": DB_URL or "",
     }
 
 

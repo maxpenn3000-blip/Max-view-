@@ -8,29 +8,19 @@ from fastapi import FastAPI, Request, Response
 from redis.asyncio import Redis
 
 from app import __version__
-from app.api.routes import auth, layouts, market, system, ws
+from app.api.routes import alerts, auth, candles, layouts, market, system, ws
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
-from app.marketdata.registry import ProviderRegistry
+from app.marketdata.base import MarketDataProvider
+from app.marketdata.factory import build_providers, build_registry
 from app.marketdata.resilience import TokenBucket
+from app.marketdata.service import CandleService
 from app.persistence.db import make_engine, make_sessionmaker
 
-_SECRET_FIELDS = {
-    "TV_OANDA_API_TOKEN": "oanda_api_token", "TV_ALPACA_KEY_ID": "alpaca_key_id",
-    "TV_ALPACA_SECRET_KEY": "alpaca_secret_key", "TV_FRED_API_KEY": "fred_api_key",
-    "TV_EIA_API_KEY": "eia_api_key", "TV_FINNHUB_API_KEY": "finnhub_api_key",
-    "TV_MASSIVE_API_KEY": "massive_api_key", "TV_DATABENTO_API_KEY": "databento_api_key",
-}
 
-
-def build_registry(settings: Settings) -> ProviderRegistry:
-    secrets = {env: getattr(settings, attr).get_secret_value()
-               for env, attr in _SECRET_FIELDS.items()}
-    # Paid providers stay disabled: approval is a code/config change made with the owner.
-    return ProviderRegistry(secrets=secrets, approved_paid=frozenset())
-
-
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, *,
+               providers: dict[str, MarketDataProvider] | None = None) -> FastAPI:
+    """``providers`` overrides the adapters built from the registry (tests only)."""
     settings = settings or get_settings()
     settings.require_secrets()
     configure_logging()
@@ -43,12 +33,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.sessionmaker = make_sessionmaker(engine)
         app.state.redis = Redis.from_url(settings.redis_url, decode_responses=True)
         app.state.registry = build_registry(settings)
+        app.state.providers = (providers if providers is not None
+                               else build_providers(settings, app.state.registry))
+        app.state.candles = CandleService(app.state.sessionmaker, app.state.redis,
+                                          app.state.providers)
         app.state.login_limiter = TokenBucket.per_minute(settings.login_attempts_per_minute)
         app.state.started = time.monotonic()
         app.state.ws_clients = 0
         try:
             yield
         finally:
+            for p in app.state.providers.values():
+                await p.aclose()
             await app.state.redis.aclose()
             await engine.dispose()
 
@@ -66,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers.setdefault("Cache-Control", "no-store")
         return response
 
-    for r in (system.router, auth.router, market.router, layouts.router, ws.router):
+    for r in (system.router, auth.router, market.router, candles.router, alerts.router,
+              layouts.router, ws.router):
         app.include_router(r)
     return app

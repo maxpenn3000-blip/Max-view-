@@ -15,7 +15,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from app.domain import AssetClass, CandleSeries, FeedClass, Quote, Timeframe
+from app.domain import AssetClass, CandleSeries, FeedClass, LineSeries, Quote, Timeframe
 
 
 class Capability(StrEnum):
@@ -78,6 +78,17 @@ class MarketDataProvider:
     """Base class for adapters. Methods raise until the adapter implements them."""
 
     descriptor: ProviderDescriptor
+    #: Timeframes the provider serves directly. Others are aggregated from real bars.
+    native_timeframes: frozenset[Timeframe] = frozenset()
+    #: Max bars the provider can return for a timeframe, if it limits history (e.g. Kraken).
+    history_limit_bars: int | None = None
+    #: Line-series providers (one value per period) instead of OHLC candles.
+    line_series: bool = False
+
+    async def get_line_series(
+        self, provider_symbol: str, timeframe: Timeframe, start: datetime, end: datetime
+    ) -> LineSeries:
+        raise CapabilityNotAvailable(f"{self.descriptor.id}: line series not available")
 
     async def get_candles(
         self, provider_symbol: str, timeframe: Timeframe, start: datetime, end: datetime

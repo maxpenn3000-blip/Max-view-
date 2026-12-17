@@ -17,10 +17,20 @@ def test_no_setting_can_enable_live_trading():
     assert "live_trading" not in config and "execution_mode" not in config
 
 
-def test_no_live_broker_order_endpoints_in_codebase():
-    # Order-placement endpoints of real brokers must not appear anywhere in the app.
-    forbidden = ["/v3/accounts/{", "/v2/orders", "api.alpaca.markets/v2/orders",
-                 "submit_order(", "place_order("]
+def test_market_data_layer_can_only_read():
+    # The shared provider HTTP client exposes GET only: no adapter can submit anything.
+    from app.marketdata.http import ProviderHTTP
+
+    public = {n for n in vars(ProviderHTTP) if not n.startswith("_")}
+    assert public == {"get_json", "aclose"}
+    for path in (APP / "marketdata").rglob("*.py"):
+        text = path.read_text()
+        for verb in (".post(", ".put(", ".patch(", ".delete(", 'method="POST"'):
+            assert verb not in text, f"{verb} in {path}"
+
+
+def test_no_broker_order_endpoints_anywhere():
+    forbidden = ["/orders", "/positions", "/trades", "submit_order(", "place_order("]
     for path in APP.rglob("*.py"):
         text = path.read_text()
         for needle in forbidden:

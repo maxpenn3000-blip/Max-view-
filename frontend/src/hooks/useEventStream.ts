@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { dispatch, setSocket } from "../realtime/bus";
 
 export type StreamState = "connecting" | "live" | "reconnecting" | "offline";
 
@@ -40,6 +41,7 @@ export function useEventStream(
       ws = makeSocket(`${proto}://${location.host}/ws/events`);
       ws.onopen = () => {
         attempt.current = 0;
+        setSocket(ws);
         setInfo((i) => ({ ...i, state: "live" }));
       };
       ws.onmessage = (e) => {
@@ -47,12 +49,15 @@ export function useEventStream(
           const evt = JSON.parse(e.data as string);
           if (evt.type === "worker.heartbeat") {
             setInfo((i) => ({ ...i, lastHeartbeat: new Date(evt.ts), heartbeatSeq: evt.seq }));
+          } else if (typeof evt.type === "string") {
+            dispatch(evt);
           }
         } catch {
           /* ignore malformed frames */
         }
       };
       ws.onclose = () => {
+        setSocket(null);
         if (closed) return;
         const delay = backoffDelay(attempt.current++);
         setInfo((i) => ({

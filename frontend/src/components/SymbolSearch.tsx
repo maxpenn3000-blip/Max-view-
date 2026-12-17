@@ -29,7 +29,7 @@ export function SymbolSearch() {
           {data.length === 0 && <li className="muted">No instruments match “{term}”.</li>}
           {data.slice(0, 12).map((i) => (
             <li key={i.symbol} role="option" aria-selected={false}
-                onMouseDown={() => navigate(`/markets?symbol=${encodeURIComponent(i.symbol)}`)}>
+                onMouseDown={() => navigate(`/charts?symbol=${encodeURIComponent(i.symbol)}`)}>
               <span className="sym">{i.symbol}</span>
               <span className="name">{i.name}</span>
               <span className={`ac-tag ac-${i.asset_class}`}>{i.asset_class}</span>

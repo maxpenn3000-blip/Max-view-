@@ -139,3 +139,22 @@ class Quote(BaseModel):
         if self.bid is not None and self.ask is not None and self.bid > self.ask:
             raise ValueError("bid cannot exceed ask")
         return self
+
+
+class LinePoint(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    ts: datetime
+    value: Decimal
+
+
+class LineSeries(BaseModel):
+    """Single-value observations (e.g. a FRED daily index close or a yield).
+
+    Kept separate from candles on purpose: drawing one value as a candle would
+    invent an intraday high/low range that the source never reported.
+    """
+
+    symbol: str
+    timeframe: Timeframe
+    provenance: Provenance
+    points: list[LinePoint]

@@ -3,10 +3,12 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** Milestone 2 (foundation) complete. No market data is fetched yet (Milestone 3).
+**Status:** Milestone 3 (market data & charting) complete. Crypto works with no keys
+(Coinbase, Kraken fallback); forex, US stocks/ETFs and FRED indices activate when you add
+free keys to `.env`.
 See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-![Dashboard](docs/screenshots/m2-02-dashboard.png)
+![Charts](docs/screenshots/m3-02-layout-2x2.png)
 
 ## Run it (Docker)
 
@@ -38,7 +40,8 @@ cd backend && .venv/bin/pytest                    # unit tests
 TEST_DATABASE_URL=postgresql+asyncpg://… TEST_REDIS_URL=redis://… .venv/bin/pytest   # + integration
 .venv/bin/ruff check app tests && .venv/bin/lint-imports    # lint + architecture boundaries
 cd frontend && npm test && npm run typecheck
-TV_URL=http://127.0.0.1:8080 TV_PASSWORD=… npm run e2e      # browser checks + screenshots
+TV_LIVE_TESTS=1 TEST_DATABASE_URL=… TEST_REDIS_URL=… .venv/bin/pytest -k live   # real Coinbase/Kraken
+TV_URL=http://127.0.0.1:8080 TV_PASSWORD=… npm run e2e      # browser checks + screenshots (uses live crypto data)
 ./scripts/check-bundle-secrets.sh                           # after npm run build
 ```
 
@@ -47,12 +50,14 @@ TV_URL=http://127.0.0.1:8080 TV_PASSWORD=… npm run e2e      # browser checks +
 ```
 backend/app/
   domain/      asset classes, timeframes, provenance-carrying Candle/Quote
-  marketdata/  provider contract, adapter registry, rate limiting, reconnect
+  marketdata/  provider contract, adapters (Coinbase, Kraken, OANDA, Alpaca, FRED), registry,
+               candle service (cache, failover, aggregation), rate limiting, reconnect
   catalog/     instruments for all 7 asset classes + coverage reporting
   persistence/ SQLAlchemy models; migrations/ holds Alembic
-  api/         FastAPI routes (auth, system, market, layouts, WebSocket)
-  worker/      background process (heartbeat now; ingestion later)
+  alerts/      pure price-alert crossing rules
+  api/         FastAPI routes (auth, system, market, candles, alerts, layouts, WebSocket)
+  worker/      heartbeat, commands, live quote hub + alert evaluation
   execution/   paper-only constant; reachable only via risk/
   risk/ ta/ intel/ news/ journal/   later milestones (boundaries already enforced)
-frontend/src/  React + TypeScript (Vite)
+frontend/src/  React + TypeScript (Vite); charts/ uses Lightweight Charts 5.4 (Apache-2.0, attribution shown)
 ```

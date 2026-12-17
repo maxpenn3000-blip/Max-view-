@@ -3,7 +3,7 @@ from collections import Counter
 from app.catalog.coverage import coverage_for
 from app.catalog.seed import SEED
 from app.domain import AssetClass, FeedClass
-from app.marketdata.adapters.descriptors import ALL_DESCRIPTORS, OANDA
+from app.marketdata.adapters.descriptors import ALL_DESCRIPTORS, EIA, OANDA
 from app.marketdata.base import AdapterStatus, CostTier
 from app.marketdata.registry import ProviderRegistry, resolve_status
 
@@ -16,16 +16,25 @@ def test_paid_providers_disabled_without_approval_even_with_key():
 
 
 def test_status_precedence():
-    impl = OANDA.model_copy(update={"implemented": True})
-    assert resolve_status(OANDA, {}, frozenset()).status is AdapterStatus.NOT_IMPLEMENTED
-    assert resolve_status(impl, {}, frozenset()).status is AdapterStatus.NEEDS_CREDENTIALS
-    ready = resolve_status(impl, {"TV_OANDA_API_TOKEN": "t"}, frozenset())
+    assert resolve_status(EIA, {"TV_EIA_API_KEY": "k"}, frozenset()).status \
+        is AdapterStatus.NOT_IMPLEMENTED
+    assert resolve_status(OANDA, {}, frozenset()).status is AdapterStatus.NEEDS_CREDENTIALS
+    partial = {"TV_OANDA_API_TOKEN": "t"}  # account id also required
+    assert resolve_status(OANDA, partial, frozenset()).status is AdapterStatus.NEEDS_CREDENTIALS
+    ready = resolve_status(OANDA, partial | {"TV_OANDA_ACCOUNT_ID": "a"}, frozenset())
     assert ready.status is AdapterStatus.READY
 
 
-def test_no_adapter_claims_to_be_implemented_in_m2():
-    # Milestone 2 declares adapters only; claiming otherwise would be dishonest.
-    assert not any(d.implemented for d in ALL_DESCRIPTORS)
+def test_exactly_the_free_m3_adapters_are_implemented():
+    implemented = {d.id for d in ALL_DESCRIPTORS if d.implemented}
+    assert implemented == {"oanda", "alpaca", "coinbase", "kraken", "fred"}
+    assert all(d.cost_tier is CostTier.FREE for d in ALL_DESCRIPTORS if d.implemented)
+
+
+def test_keyless_crypto_adapters_are_ready_without_configuration():
+    reg = ProviderRegistry()
+    assert reg.get("coinbase").status is AdapterStatus.READY
+    assert reg.get("kraken").status is AdapterStatus.READY
 
 
 def test_every_asset_class_is_first_class():
@@ -68,8 +77,8 @@ def test_forex_coverage_declares_realtime_from_free_source():
     eu = next(s for s in SEED if s.symbol == "EUR/USD")
     cov = coverage_for(eu.asset_class, eu.providers, [], ProviderRegistry())
     assert cov.best_feed_when_ready is FeedClass.REALTIME
-    assert not cov.available_now  # adapter arrives in M3
-    assert cov.sources[0].status is AdapterStatus.NOT_IMPLEMENTED
+    assert not cov.available_now  # implemented, but needs the owner's free OANDA key
+    assert cov.sources[0].status is AdapterStatus.NEEDS_CREDENTIALS
 
 
 def test_us_oanda_coverage_is_fx_only():

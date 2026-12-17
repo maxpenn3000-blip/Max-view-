@@ -1,0 +1,72 @@
+[
+ {
+  "channel": "status",
+  "type": "update",
+  "data": [
+   {
+    "version": "2.0.10",
+    "system": "online",
+    "api_version": "v2",
+    "connection_id": 7777933651696731506,
+    "upcoming_maintenance": [
+     {
+      "affected_services": [
+       "spot_trading"
+      ],
+      "cancel_before_utc": "2026-12-18T05:55:00.000000Z",
+      "event_id": 88,
+      "expected_end_utc": "2026-12-18T07:00:00.000000Z",
+      "expected_start_utc": "2026-12-18T06:00:00.000000Z",
+      "order_submission": "allowed",
+      "phase": "reminder_24h",
+      "recommended_action": "continue",
+      "source_url": "https://stspg.io/pk7sfpf6f984",
+      "time_to_start_s": 43022,
+      "title": "Scheduled Maintenance - Kraken Website & Apps"
+     }
+    ],
+    "emergency": []
+   }
+  ]
+ },
+ {
+  "method": "subscribe",
+  "result": {
+   "channel": "ticker",
+   "event_trigger": "trades",
+   "snapshot": true,
+   "symbol": "BTC/USD"
+  },
+  "success": true,
+  "time_in": "2026-12-17T18:02:57.934963Z",
+  "time_out": "2026-12-17T18:02:57.934997Z"
+ },
+ {
+  "channel": "ticker",
+  "type": "snapshot",
+  "data": [
+   {
+    "symbol": "BTC/USD",
+    "bid": 46254.9,
+    "bid_qty": 5.7e-07,
+    "ask": 46255.0,
+    "ask_qty": 1.81059713,
+    "last": 46254.9,
+    "volume": 6485.46528956,
+    "vwap": 44768.3,
+    "low": 42450.8,
+    "high": 46394.2,
+    "change": 3675.4,
+    "change_pct": 8.63,
+    "trades": 179424,
+    "timestamp": "2026-12-17T18:02:57.622934Z"
+   }
+  ]
+ },
+ {
+  "channel": "heartbeat"
+ },
+ {
+  "channel": "heartbeat"
+ }
+]

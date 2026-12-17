@@ -44,10 +44,8 @@ def _fut(root: str, name: str, sector: str, ex: str, proxies: tuple[str, ...]) -
 
 
 def _crypto(base: str, name: str) -> SeedInstrument:
-    kraken_base = "XBT" if base == "BTC" else base
     return SeedInstrument(f"{base}/USD", name, A.CRYPTO, exchange="multi-venue", sector="Crypto",
-                          providers={"coinbase": f"{base}-USD", "kraken": f"{kraken_base}/USD",
-                                     "alpaca": f"{base}/USD"})
+                          providers={"coinbase": f"{base}-USD", "kraken": f"{base}/USD"})
 
 
 SEED: tuple[SeedInstrument, ...] = (

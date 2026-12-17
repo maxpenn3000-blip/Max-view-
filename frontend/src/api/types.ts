@@ -62,3 +62,72 @@ export interface Provider {
   coverage: { asset_class: AssetClass; feed_classes: FeedClass[]; delay_seconds: number; note: string | null }[];
   terms_note: string;
 }
+
+export type Timeframe = "1m" | "5m" | "15m" | "30m" | "1h" | "4h" | "1D" | "1W";
+export const TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "30m", "1h", "4h", "1D", "1W"];
+
+export interface Provenance {
+  source: string;
+  feed_class: FeedClass;
+  delay_seconds: number;
+  as_of: string;
+  note: string | null;
+}
+
+export interface ApiCandle { t: number; o: string; h: string; l: string; c: string; v: string | null; complete: boolean }
+
+export interface ChartPayload {
+  symbol: string;
+  timeframe: Timeframe;
+  kind: "candles" | "line" | "unavailable";
+  source?: string;
+  provenance?: Provenance;
+  derived_from?: Timeframe | null;
+  candles: ApiCandle[];
+  points: { t: number; v: string }[];
+  gaps?: [string, string][];
+  notes?: string[];
+  attempts?: { source: string; error: string }[];
+  reason?: string;
+  mapped_sources?: string[];
+  proxies?: string[];
+}
+
+export interface PriceAlert {
+  id: number;
+  symbol: string;
+  direction: "above" | "below";
+  price: string;
+  note: string | null;
+  status: "active" | "triggered" | "cancelled";
+  created_at: string;
+  triggered_at: string | null;
+  trigger_price: string | null;
+  trigger_source: string | null;
+  trigger_feed_class: string | null;
+}
+
+export interface PaneConfig {
+  symbol: string;
+  timeframe: Timeframe;
+  indicators: Record<string, unknown>[];
+  drawings: Record<string, unknown>[];
+}
+
+export type Grid = "1x1" | "1x2" | "2x1" | "2x2" | "1x3" | "3x1";
+
+export interface LayoutConfig {
+  grid: Grid;
+  panes: PaneConfig[];
+  sync_crosshair: boolean;
+  sync_timeframe: boolean;
+}
+
+export interface SavedLayout {
+  id: string;
+  name: string;
+  config: LayoutConfig;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}

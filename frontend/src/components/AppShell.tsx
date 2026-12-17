@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import type { StreamInfo } from "../hooks/useEventStream";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { SymbolSearch } from "./SymbolSearch";
+import { Toasts } from "./Toasts";
 
 export const NAV = [
   { to: "/", label: "Dashboard", icon: "M3 3h8v8H3zM13 3h8v5h-8zM13 10h8v11h-8zM3 13h8v8H3z" },
@@ -43,6 +45,7 @@ function Clock() {
 const STREAM_LABEL = { connecting: "Connecting", live: "Live link", reconnecting: "Reconnecting", offline: "Offline" };
 
 export function AppShell({ stream, children }: { stream: StreamInfo; children: ReactNode }) {
+  const location = useLocation();
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -76,7 +79,8 @@ export function AppShell({ stream, children }: { stream: StreamInfo; children: R
             <Clock />
           </div>
         </header>
-        <main className="content">{children}</main>
+        <main className="content"><ErrorBoundary resetKey={location.pathname}>{children}</ErrorBoundary></main>
+        <Toasts />
       </div>
     </div>
   );

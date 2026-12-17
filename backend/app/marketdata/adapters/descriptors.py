@@ -15,8 +15,9 @@ OANDA = ProviderDescriptor(
     cost_tier=CostTier.FREE,
     coverage=[Cov(asset_class=A.FOREX, feed_classes=[F.REALTIME, F.HISTORICAL],
                   note="US accounts: spot FX only (no CFD indices/commodities)")],
-    capabilities=[C.CANDLES, C.QUOTES, C.STREAM, C.BID_ASK],
-    credential_settings=["TV_OANDA_API_TOKEN"], implemented_in="M3",
+    capabilities=[C.CANDLES, C.QUOTES, C.BID_ASK],
+    credential_settings=["TV_OANDA_API_TOKEN", "TV_OANDA_ACCOUNT_ID"], implemented_in="M3",
+    implemented=True,
     terms_note="Free with an OANDA practice account; personal use.",
 )
 
@@ -29,10 +30,10 @@ ALPACA = ProviderDescriptor(
             note="Real-time = IEX venue only (~2-3% of volume); full-market SIP is 15 min delayed"),
         Cov(asset_class=A.ETF, feed_classes=[F.REALTIME, F.DELAYED, F.HISTORICAL],
             delay_seconds=900, note="Same as stocks"),
-        Cov(asset_class=A.CRYPTO, feed_classes=[F.REALTIME, F.HISTORICAL]),
     ],
-    capabilities=[C.CANDLES, C.QUOTES, C.STREAM, C.BID_ASK, C.VOLUME, C.NEWS, C.MARKET_STATUS],
+    capabilities=[C.CANDLES, C.QUOTES, C.BID_ASK, C.VOLUME],
     credential_settings=["TV_ALPACA_KEY_ID", "TV_ALPACA_SECRET_KEY"], implemented_in="M3",
+    implemented=True,
     terms_note="Free Basic plan; data for personal, non-redistributed use.",
 )
 
@@ -42,7 +43,7 @@ COINBASE = ProviderDescriptor(
     coverage=[Cov(asset_class=A.CRYPTO, feed_classes=[F.REALTIME, F.HISTORICAL],
                   note="Coinbase venue prices")],
     capabilities=[C.CANDLES, C.QUOTES, C.STREAM, C.BID_ASK, C.VOLUME],
-    implemented_in="M3", terms_note="Public market data, no key required.",
+    implemented_in="M3", implemented=True, terms_note="Public market data, no key required.",
 )
 
 KRAKEN = ProviderDescriptor(
@@ -51,7 +52,7 @@ KRAKEN = ProviderDescriptor(
     coverage=[Cov(asset_class=A.CRYPTO, feed_classes=[F.REALTIME, F.HISTORICAL],
                   note="Kraken venue prices")],
     capabilities=[C.CANDLES, C.QUOTES, C.STREAM, C.BID_ASK, C.VOLUME],
-    implemented_in="M3", terms_note="Public market data, no key required.",
+    implemented_in="M3", implemented=True, terms_note="Public market data, no key required.",
 )
 
 FRED = ProviderDescriptor(
@@ -61,8 +62,8 @@ FRED = ProviderDescriptor(
         Cov(asset_class=A.INDEX, feed_classes=[F.HISTORICAL],
             note="Daily closes, published with a lag; some series carry vendor licence limits"),
     ],
-    capabilities=[C.MACRO_SERIES, C.ECONOMIC_CALENDAR],
-    credential_settings=["TV_FRED_API_KEY"], implemented_in="M3",
+    capabilities=[C.MACRO_SERIES],
+    credential_settings=["TV_FRED_API_KEY"], implemented_in="M3", implemented=True,
     terms_note="Free API key; check per-series copyright notes.",
 )
 

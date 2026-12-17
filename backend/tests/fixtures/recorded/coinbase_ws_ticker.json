@@ -1,0 +1,78 @@
+[
+ {
+  "type": "subscriptions",
+  "channels": [
+   {
+    "name": "ticker",
+    "product_ids": [
+     "BTC-USD"
+    ],
+    "account_ids": null
+   },
+   {
+    "name": "heartbeat",
+    "product_ids": [
+     "BTC-USD"
+    ],
+    "account_ids": null
+   }
+  ]
+ },
+ {
+  "type": "ticker",
+  "sequence": 142149429815,
+  "product_id": "BTC-USD",
+  "price": "46247.98",
+  "open_24h": "43339.92",
+  "volume_24h": "15860.28156700",
+  "low_24h": "43279.74",
+  "high_24h": "46350.48",
+  "volume_30d": "607101.38237782",
+  "best_bid": "46247.98",
+  "best_bid_size": "0.13863082",
+  "best_ask": "46247.99",
+  "best_ask_size": "0.01416005",
+  "side": "sell",
+  "time": "2026-12-17T18:02:57.282649Z",
+  "trade_id": 1191543312,
+  "last_size": "0.00000002"
+ },
+ {
+  "type": "ticker",
+  "sequence": 142149429984,
+  "product_id": "BTC-USD",
+  "price": "46247.99",
+  "open_24h": "43339.92",
+  "volume_24h": "15860.28198713",
+  "low_24h": "43279.74",
+  "high_24h": "46350.48",
+  "volume_30d": "607101.38279795",
+  "best_bid": "46247.98",
+  "best_bid_size": "0.13863082",
+  "best_ask": "46247.99",
+  "best_ask_size": "0.01426824",
+  "side": "buy",
+  "time": "2026-12-17T18:02:57.825234Z",
+  "trade_id": 1191543313,
+  "last_size": "0.00042013"
+ },
+ {
+  "type": "ticker",
+  "sequence": 142149430013,
+  "product_id": "BTC-USD",
+  "price": "46247.98",
+  "open_24h": "43339.92",
+  "volume_24h": "15860.28198717",
+  "low_24h": "43279.74",
+  "high_24h": "46350.48",
+  "volume_30d": "607101.38279799",
+  "best_bid": "46247.98",
+  "best_bid_size": "0.13863078",
+  "best_ask": "46247.99",
+  "best_ask_size": "0.01426824",
+  "side": "sell",
+  "time": "2026-12-17T18:02:57.938308Z",
+  "trade_id": 1191543314,
+  "last_size": "0.00000004"
+ }
+]

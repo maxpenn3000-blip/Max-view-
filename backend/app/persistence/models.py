@@ -125,3 +125,39 @@ class AuditLog(Base):
     actor: Mapped[str] = mapped_column(String(32))
     action: Mapped[str] = mapped_column(String(64))
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class CandleFetch(Base):
+    """A window of closed bars already fetched from a source (the cache's coverage map)."""
+
+    __tablename__ = "candle_fetches"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    timeframe: Mapped[str] = mapped_column(String(4))
+    source: Mapped[str] = mapped_column(String(32))
+    range_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    range_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
+class Alert(Base):
+    """Price alert. Triggers only on real (realtime or delayed) quotes, never simulated."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    direction: Mapped[str] = mapped_column(String(8))  # above | below
+    price: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    note: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(10), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trigger_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    trigger_source: Mapped[str | None] = mapped_column(String(32))
+    trigger_feed_class: Mapped[str | None] = mapped_column(String(12))
+
+    instrument: Mapped[Instrument] = relationship(lazy="joined")

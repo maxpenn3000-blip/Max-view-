@@ -5,7 +5,7 @@ import asyncpg
 import pytest
 import websockets
 
-from .conftest import DB_URL, FAKE_OANDA_TOKEN, PASSWORD
+from .conftest import DB_URL, FAKE_OANDA_ACCOUNT, FAKE_OANDA_TOKEN, PASSWORD
 
 PROTECTED = ["/api/system/status", "/api/meta", "/api/providers", "/api/instruments",
              "/api/layouts"]
@@ -56,7 +56,7 @@ def test_status_shows_every_component_healthy(client):
             break
         time.sleep(0.3)
     assert s["api"]["ok"]
-    assert s["database"]["ok"] and s["database"]["migration"] == "0001_foundation"
+    assert s["database"]["ok"] and s["database"]["migration"] == "0002_candle_cache_and_alerts"
     assert s["database"]["instruments"] == 66
     assert s["redis"]["ok"]
     assert s["worker"]["ok"] and s["worker"]["last_heartbeat_age_s"] < 5
@@ -80,10 +80,10 @@ def test_meta_lists_all_feed_classes_and_timeframes(client):
 
 def test_providers_never_expose_credentials(client):
     r = client.get("/api/providers")
-    assert FAKE_OANDA_TOKEN not in r.text
+    assert FAKE_OANDA_TOKEN not in r.text and FAKE_OANDA_ACCOUNT not in r.text
     oanda = next(p for p in r.json() if p["id"] == "oanda")
     assert oanda["credentials_configured"] is True
-    assert oanda["credential_settings"] == ["TV_OANDA_API_TOKEN"]
+    assert oanda["credential_settings"] == ["TV_OANDA_API_TOKEN", "TV_OANDA_ACCOUNT_ID"]
     paid = {p["id"]: p["status"] for p in r.json() if p["cost_tier"] == "paid"}
     assert paid == {"massive": "disabled_paid", "databento": "disabled_paid"}
 

@@ -1,4 +1,4 @@
-"""Worker process. Milestone 2: heartbeat + command handling over Redis.
+"""Worker process: heartbeat, commands, live quotes and alert evaluation.
 
 Run: ``python -m app.worker.main``
 """
@@ -17,7 +17,10 @@ from redis.asyncio import Redis
 from app import __version__
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.marketdata.factory import build_providers, build_registry
+from app.persistence.db import make_engine, make_sessionmaker
 from app.realtime import CHANNEL_COMMANDS, CHANNEL_EVENTS, KEY_WORKER_HEARTBEAT
+from app.worker.quotes import QuoteHub
 
 log = logging.getLogger("traderview.worker")
 
@@ -41,7 +44,8 @@ async def heartbeat_loop(redis: Redis, interval: float, ttl: float, stop: asynci
             pass
 
 
-async def command_loop(redis: Redis, stop: asyncio.Event) -> None:
+async def command_loop(redis: Redis, stop: asyncio.Event,
+                       hub: QuoteHub | None = None) -> None:
     pubsub = redis.pubsub()
     await pubsub.subscribe(CHANNEL_COMMANDS)
     try:
@@ -57,6 +61,14 @@ async def command_loop(redis: Redis, stop: asyncio.Event) -> None:
             if cmd.get("type") == "ping" and isinstance(cmd.get("id"), str):
                 await redis.publish(CHANNEL_EVENTS, json.dumps(
                     {"type": "worker.pong", "id": cmd["id"], "ts": _now()}))
+            elif cmd.get("type") == "alerts.changed" and hub is not None:
+                # Load now: an alert must be live within milliseconds of being created,
+                # not on the hub's next cycle (the market can move through it meanwhile).
+                try:
+                    await hub.load_alerts()
+                except Exception:  # noqa: BLE001 - fall back to the periodic reload
+                    log.exception("alert reload failed")
+                hub.reload_alerts.set()  # also re-plan which symbols to stream
     finally:
         await pubsub.aclose()
 
@@ -65,14 +77,22 @@ async def run(stop: asyncio.Event | None = None) -> None:
     settings = get_settings()
     stop = stop or asyncio.Event()
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
-    log.info("worker %s starting (paper-only build)", __version__)
+    engine = make_engine(settings.database_url)
+    providers = build_providers(settings, build_registry(settings))
+    hub = QuoteHub(redis, make_sessionmaker(engine), providers)
+    log.info("worker %s starting (paper-only build); quote sources: %s", __version__,
+             ", ".join(sorted(providers)) or "none")
     try:
         await asyncio.gather(
             heartbeat_loop(redis, settings.worker_heartbeat_seconds,
                            settings.worker_stale_after_seconds, stop),
-            command_loop(redis, stop),
+            command_loop(redis, stop, hub),
+            *([hub.run(stop)] if settings.worker_quotes else []),
         )
     finally:
+        for p in providers.values():
+            await p.aclose()
+        await engine.dispose()
         await redis.aclose()
         log.info("worker stopped")
 

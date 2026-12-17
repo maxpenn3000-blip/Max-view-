@@ -1,10 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
+import { addInterest, onEvent } from "../realtime/bus";
 import { backoffDelay, useEventStream } from "./useEventStream";
 
 class FakeSocket {
   static last: FakeSocket;
   onopen?: () => void; onmessage?: (e: { data: string }) => void; onclose?: () => void;
+  readyState = 1;
+  sent: string[] = [];
   constructor(public url: string) { FakeSocket.last = this; }
+  send(m: string) { this.sent.push(m); }
   close() {}
 }
 
@@ -48,6 +52,38 @@ describe("useEventStream", () => {
     expect(result.current.heartbeatSeq).toBe(5);
     expect(spy).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+
+  it("sends symbol interest on open, on change and again after reconnecting", () => {
+    vi.useFakeTimers();
+    const factory = (u: string) => new FakeSocket(u) as unknown as WebSocket;
+    renderHook(() => useEventStream(true, factory));
+    const release = addInterest("BTC/USD");
+    act(() => FakeSocket.last.onopen!());
+    expect(JSON.parse(FakeSocket.last.sent.at(-1)!)).toEqual({ op: "subscribe", symbols: ["BTC/USD"] });
+    const releaseEur = addInterest("EUR/USD");
+    expect(JSON.parse(FakeSocket.last.sent.at(-1)!).symbols).toEqual(["BTC/USD", "EUR/USD"]);
+    releaseEur();
+    const first = FakeSocket.last;
+    act(() => first.onclose!());
+    act(() => { vi.advanceTimersByTime(20000); });
+    act(() => FakeSocket.last.onopen!());
+    expect(FakeSocket.last).not.toBe(first);
+    expect(JSON.parse(FakeSocket.last.sent.at(-1)!).symbols).toEqual(["BTC/USD"]);
+    release();
+    vi.useRealTimers();
+  });
+
+  it("dispatches quote and alert events to listeners", () => {
+    const factory = (u: string) => new FakeSocket(u) as unknown as WebSocket;
+    renderHook(() => useEventStream(true, factory));
+    const seen: string[] = [];
+    const off = onEvent((e) => seen.push(e.type));
+    act(() => FakeSocket.last.onmessage!({ data: JSON.stringify({ type: "quote", symbol: "X" }) }));
+    act(() => FakeSocket.last.onmessage!({ data: JSON.stringify({ type: "alert.triggered", id: 1 }) }));
+    act(() => FakeSocket.last.onmessage!({ data: "not json" }));
+    off();
+    expect(seen).toEqual(["quote", "alert.triggered"]);
   });
 
   it("does not connect when disabled", () => {

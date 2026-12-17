@@ -3,6 +3,7 @@ import { Route, Routes } from "react-router-dom";
 import { api } from "./api/client";
 import { AppShell } from "./components/AppShell";
 import { useEventStream } from "./hooks/useEventStream";
+import { Charts } from "./pages/Charts";
 import { Dashboard } from "./pages/Dashboard";
 import { Login } from "./pages/Login";
 import { Markets } from "./pages/Markets";
@@ -29,13 +30,7 @@ export function App() {
       <Routes>
         <Route path="/" element={<Dashboard stream={stream} />} />
         <Route path="/markets" element={<Markets />} />
-        <Route path="/charts" element={<Placeholder title="Charts" milestone="Milestones 3–4" items={[
-          "Candlestick charts on all 8 timeframes (1m–1W) with zoom, pan and crosshair",
-          "1, 2, 3 and 4-pane layouts; saved chart configurations (storage API already live)",
-          "Volume, moving averages, RSI, MACD, ATR overlays",
-          "Drawing tools: trendline, ray, rectangle, Fibonacci, measure",
-          "Price alerts and historical bar-by-bar playback (clearly labelled as replay)",
-        ]} />} />
+        <Route path="/charts" element={<Charts />} />
         <Route path="/heatmaps" element={<Placeholder title="Heatmaps" milestone="Milestone 5" items={[
           "Square-based market map across all asset classes",
           "Sort by % change, $ change, volume, volatility, relative strength, sector, asset class",

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import type { AssetClass, Instrument, Meta } from "../api/types";
 import { FeedBadge } from "../components/FeedBadge";
@@ -30,7 +30,7 @@ export function Markets() {
         <table className="table" data-asset-class={active}>
           <thead>
             <tr><th>Symbol</th><th>Name</th><th>Venue</th><th>Sector</th>
-              <th>Best free data (when built)</th><th>Sources</th><th>Proxies</th></tr>
+              <th>Best free data</th><th>Sources</th><th>Proxies</th><th></th></tr>
           </thead>
           <tbody>
             {rows.map((i) => (
@@ -46,6 +46,7 @@ export function Markets() {
                   <div key={s.provider} className={`st-${s.status}`}>{s.provider}: {s.provider_symbol}</div>
                 ))}{i.coverage.sources.length === 0 && <span className="muted">none</span>}</td>
                 <td className="small">{i.proxies.length ? i.proxies.join(", ") : "—"}</td>
+                <td><Link className="chart-link" to={`/charts?symbol=${encodeURIComponent(i.symbol)}`}>Chart</Link></td>
               </tr>
             ))}
           </tbody>

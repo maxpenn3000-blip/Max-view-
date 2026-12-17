@@ -34,6 +34,15 @@ export function Settings({ onLogout }: { onLogout: () => void }) {
           </tbody>
         </table>
       </div>
+      <div className="card" id="licenses">
+        <div className="card-head"><h2>Third-party software</h2></div>
+        <p className="small">
+          Charts are rendered with TradingView Lightweight Charts™ (Apache License 2.0).<br />
+          TradingView Lightweight Charts™ — Copyright (c) 2025 TradingView, Inc.{" "}
+          <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">https://www.tradingview.com/</a>
+        </p>
+        <p className="small muted">TraderView is an independent application and is not affiliated with TradingView, Inc.</p>
+      </div>
       <div className="card">
         <div className="card-head"><h2>Session</h2></div>
         <button className="secondary" onClick={logout}>Sign out</button>

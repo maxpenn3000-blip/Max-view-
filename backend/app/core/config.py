@@ -24,9 +24,11 @@ class Settings(BaseSettings):
 
     worker_heartbeat_seconds: float = 5.0
     worker_stale_after_seconds: float = 20.0
+    worker_quotes: bool = True  # live quotes + alert evaluation in the worker
 
     # Provider credentials (never sent to the browser; only "configured: yes/no" is exposed).
     oanda_api_token: SecretStr = SecretStr("")
+    oanda_account_id: SecretStr = SecretStr("")
     oanda_environment: str = "practice"  # practice | live (live = data only; we never trade)
     alpaca_key_id: SecretStr = SecretStr("")
     alpaca_secret_key: SecretStr = SecretStr("")
