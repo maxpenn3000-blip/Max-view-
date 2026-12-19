@@ -3,12 +3,26 @@ from __future__ import annotations
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
 from redis.asyncio import Redis
 
 from app import __version__
-from app.api.routes import alerts, analysis, auth, candles, intel, layouts, market, news, system, ws
+from app.api.routes import (
+    alerts,
+    analysis,
+    auth,
+    candles,
+    intel,
+    journal,
+    layouts,
+    market,
+    news,
+    paper,
+    system,
+    ws,
+)
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.marketdata.base import MarketDataProvider
@@ -16,6 +30,7 @@ from app.marketdata.factory import build_providers, build_registry
 from app.marketdata.resilience import TokenBucket
 from app.marketdata.service import CandleService
 from app.persistence.db import make_engine, make_sessionmaker
+from app.risk.engine import RiskEngine
 
 
 def create_app(settings: Settings | None = None, *,
@@ -37,6 +52,8 @@ def create_app(settings: Settings | None = None, *,
                                else build_providers(settings, app.state.registry))
         app.state.candles = CandleService(app.state.sessionmaker, app.state.redis,
                                           app.state.providers)
+        app.state.risk = RiskEngine(app.state.sessionmaker, app.state.redis,
+                                    starting_balance=Decimal(str(settings.paper_starting_balance)))
         app.state.login_limiter = TokenBucket.per_minute(settings.login_attempts_per_minute)
         app.state.started = time.monotonic()
         app.state.ws_clients = 0
@@ -63,7 +80,7 @@ def create_app(settings: Settings | None = None, *,
         return response
 
     for r in (system.router, auth.router, market.router, candles.router, analysis.router,
-              intel.router, news.router, alerts.router,
+              intel.router, news.router, alerts.router, paper.router, journal.router,
               layouts.router, ws.router):
         app.include_router(r)
     return app

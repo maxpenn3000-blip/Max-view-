@@ -16,7 +16,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -66,8 +66,14 @@ class QuoteHub:
                  providers: dict[str, MarketDataProvider], *,
                  refresh_seconds: float = 2.0, alert_reload_seconds: float = 10.0,
                  publish_min_interval: float = 0.25,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 extra_symbols: Callable[[], set[str]] | None = None,
+                 quote_hooks: list[Callable[[str, Quote], Awaitable[None]]] | None = None
+                 ) -> None:
         self.redis, self.sm, self.providers = redis, sm, providers
+        # e.g. paper positions and orders: streamed even when no browser is watching
+        self.extra_symbols = extra_symbols or (lambda: set())
+        self.quote_hooks = quote_hooks or []
         self.refresh_seconds, self.alert_reload_seconds = refresh_seconds, alert_reload_seconds
         self.publish_min_interval, self.clock = publish_min_interval, clock
         self.mappings: dict[str, dict[str, str]] = {}  # symbol -> {provider: provider_symbol}
@@ -119,7 +125,7 @@ class QuoteHub:
         now = self.clock()
         await self.redis.zremrangebyscore(KEY_QUOTE_INTEREST, "-inf", now)
         syms = set(await self.redis.zrangebyscore(KEY_QUOTE_INTEREST, now, "+inf"))
-        return syms | set(self.alerts)
+        return syms | set(self.alerts) | self.extra_symbols()
 
     def plan(self, symbols: set[str]) -> dict[str, frozenset[str]]:
         by_src: dict[str, set[str]] = {}
@@ -143,6 +149,11 @@ class QuoteHub:
             self.last_published[symbol] = now
             await self.redis.publish(CHANNEL_EVENTS, payload)
         await self.evaluate(symbol, q)
+        for hook in self.quote_hooks:
+            try:
+                await hook(symbol, q)
+            except Exception:  # noqa: BLE001 - a hook must never stop the quote stream
+                log.exception("quote hook failed for %s", symbol)
 
     async def evaluate(self, symbol: str, q: Quote) -> None:
         obs = observe(q)

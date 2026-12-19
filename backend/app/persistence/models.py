@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -13,7 +13,10 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
+    LargeBinary,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -230,4 +233,246 @@ class NewsItem(Base):
     symbols: Mapped[list[str]] = mapped_column(JSONB, default=list)
     categories: Mapped[list[str]] = mapped_column(JSONB, default=list)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
+# ---------------------------------------------------------------- paper trading (M6)
+ORDER_SIDES = ("buy", "sell")
+ORDER_TYPES = ("market", "limit", "stop", "stop_limit")
+ORDER_ROLES = ("entry", "stop_loss", "take_profit", "close")
+ORDER_STATUSES = ("working", "filled", "cancelled", "rejected")
+
+
+class PaperAccount(Base):
+    """A simulated account. Exactly one is active; a reset archives it and opens a new one."""
+
+    __tablename__ = "paper_accounts"
+    __table_args__ = (
+        CheckConstraint("status IN ('active','archived')", name="ck_paper_account_status"),
+        Index("uq_one_active_paper_account", "status", unique=True,
+              postgresql_where="status = 'active'"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    currency: Mapped[str] = mapped_column(String(8), default="USD")
+    starting_balance: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    cash: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    status: Mapped[str] = mapped_column(String(10), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class RiskSettingsRow(Base):
+    __tablename__ = "risk_settings"
+
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("paper_accounts.id", ondelete="CASCADE"), primary_key=True)
+    values: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    pending: Mapped[dict[str, Any] | None] = mapped_column(JSONB)  # looser changes, scheduled
+    pending_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now(), onupdate=func.now())
+
+
+class PaperPosition(Base):
+    __tablename__ = "paper_positions"
+    __table_args__ = (
+        CheckConstraint("side IN ('long','short')", name="ck_position_side"),
+        CheckConstraint("status IN ('open','closed')", name="ck_position_status"),
+        CheckConstraint("qty >= 0 AND initial_qty > 0", name="ck_position_qty"),
+        Index("ix_paper_positions_open", "account_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
+                                          default=uuid.uuid4)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"))
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id"))
+    side: Mapped[str] = mapped_column(String(5))
+    qty: Mapped[Decimal] = mapped_column(Numeric(30, 10))
+    initial_qty: Mapped[Decimal] = mapped_column(Numeric(30, 10))
+    entry_price: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    multiplier: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    currency: Mapped[str] = mapped_column(String(8))
+    fx_entry: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    initial_stop: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    initial_risk: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))  # USD
+    realized_pnl: Mapped[Decimal] = mapped_column(Numeric(24, 10), default=0)  # gross, USD
+    fees: Mapped[Decimal] = mapped_column(Numeric(24, 10), default=0)
+    exit_value: Mapped[Decimal] = mapped_column(Numeric(30, 10), default=0)  # sum(px*qty) closed
+    status: Mapped[str] = mapped_column(String(6), default="open")
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mark_price: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    mark_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    mark_source: Mapped[str] = mapped_column(String(32))
+    detection_id: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(String(500))
+
+    instrument: Mapped[Instrument] = relationship(lazy="joined")
+
+
+class PaperOrder(Base):
+    __tablename__ = "paper_orders"
+    __table_args__ = (
+        CheckConstraint(_in("side", ORDER_SIDES), name="ck_order_side"),
+        CheckConstraint(_in("type", ORDER_TYPES), name="ck_order_type"),
+        CheckConstraint(_in("role", ORDER_ROLES), name="ck_order_role"),
+        CheckConstraint(_in("status", ORDER_STATUSES), name="ck_order_status"),
+        CheckConstraint("qty > 0", name="ck_order_qty"),
+        UniqueConstraint("account_id", "client_order_id", name="uq_order_client_id"),
+        Index("ix_paper_orders_working", "account_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
+                                          default=uuid.uuid4)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"))
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id"))
+    client_order_id: Mapped[str | None] = mapped_column(String(64))
+    side: Mapped[str] = mapped_column(String(4))
+    type: Mapped[str] = mapped_column(String(10))
+    role: Mapped[str] = mapped_column(String(12))
+    qty: Mapped[Decimal] = mapped_column(Numeric(30, 10))
+    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    armed: Mapped[bool] = mapped_column(Boolean, default=False)
+    sl_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))  # bracket, entries only
+    tp_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    position_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("paper_positions.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str | None] = mapped_column(Text)  # rejection / cancellation reason
+    detection_id: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(String(500))
+    # Set explicitly by the engine/broker (no SQL onupdate: values must stay readable after
+    # the session closes).
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 default=lambda: datetime.now(UTC))
+    filled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    instrument: Mapped[Instrument] = relationship(lazy="joined")
+
+
+class PaperFill(Base):
+    """One execution, with the exact quote it was priced from."""
+
+    __tablename__ = "paper_fills"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("paper_orders.id", ondelete="CASCADE"))
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"),
+                                            index=True)
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id"))
+    position_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("paper_positions.id", ondelete="CASCADE"))
+    side: Mapped[str] = mapped_column(String(4))
+    qty: Mapped[Decimal] = mapped_column(Numeric(30, 10))
+    price: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    fee: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    fx_rate: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    realized_pnl: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))  # closing fills
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    basis: Mapped[str] = mapped_column(String(10))  # quoted | modelled
+    slippage_bps: Mapped[Decimal] = mapped_column(Numeric(10, 4))
+    quote_bid: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    quote_ask: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    quote_last: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    quote_source: Mapped[str] = mapped_column(String(32))
+    quote_feed_class: Mapped[str] = mapped_column(String(12))
+    quote_as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    instrument: Mapped[Instrument] = relationship(lazy="joined")
+
+
+class RiskEvent(Base):
+    """Append-only record of every risk decision (a database trigger forbids edits)."""
+
+    __tablename__ = "risk_events"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"),
+                                            index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    kind: Mapped[str] = mapped_column(String(40))
+    accepted: Mapped[bool | None] = mapped_column(Boolean)
+    symbol: Mapped[str | None] = mapped_column(String(32))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    message: Mapped[str] = mapped_column(Text)
+    checks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+
+
+class Lockout(Base):
+    __tablename__ = "lockouts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"),
+                                            index=True)
+    reason: Mapped[str] = mapped_column(String(20))  # daily_loss | self
+    message: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AccountSession(Base):
+    """Equity at the start of a risk session: the baseline for the daily-loss limit."""
+
+    __tablename__ = "account_sessions"
+
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("paper_accounts.id", ondelete="CASCADE"), primary_key=True)
+    session_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    start_equity: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
+class EquitySnapshot(Base):
+    __tablename__ = "equity_snapshots"
+
+    account_id: Mapped[int] = mapped_column(
+        ForeignKey("paper_accounts.id", ondelete="CASCADE"), primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    equity: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    cash: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    unrealized: Mapped[Decimal] = mapped_column(Numeric(24, 10))
+    stale_marks: Mapped[int] = mapped_column(SmallInteger, default=0)
+
+
+class JournalEntry(Base):
+    __tablename__ = "journal_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id", ondelete="CASCADE"),
+                                            index=True)
+    position_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("paper_positions.id", ondelete="CASCADE"), unique=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    setup: Mapped[str | None] = mapped_column(String(100))
+    tags: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    rating: Mapped[int | None] = mapped_column(SmallInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now(), onupdate=func.now())
+
+
+class JournalImage(Base):
+    __tablename__ = "journal_images"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
+                                          default=uuid.uuid4)
+    entry_id: Mapped[int] = mapped_column(ForeignKey("journal_entries.id", ondelete="CASCADE"),
+                                          index=True)
+    content_type: Mapped[str] = mapped_column(String(20))
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    size: Mapped[int] = mapped_column()
+    sha256: Mapped[str] = mapped_column(String(64))
+    caption: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                  server_default=func.now())

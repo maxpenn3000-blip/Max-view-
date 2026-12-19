@@ -56,7 +56,7 @@ def test_status_shows_every_component_healthy(client):
             break
         time.sleep(0.3)
     assert s["api"]["ok"]
-    assert s["database"]["ok"] and s["database"]["migration"] == "0004_intel_and_news"
+    assert s["database"]["ok"] and s["database"]["migration"] == "0005_paper_trading"
     assert s["database"]["instruments"] == 66
     assert s["redis"]["ok"]
     assert s["worker"]["ok"] and s["worker"]["last_heartbeat_age_s"] < 5

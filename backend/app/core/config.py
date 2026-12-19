@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     news_interval_seconds: float = 300.0
     # Official RSS feeds to poll (ids from app.news.rss.FEEDS); comma-separated in the env.
     news_feeds: str = "fed_press,eia_today"
+    # Paper trading (simulated only; there is no live broker in this codebase).
+    worker_paper: bool = True  # SL/TP/limit/stop triggers, daily-loss watch, equity snapshots
+    paper_starting_balance: float = 100_000.0
 
     # Provider credentials (never sent to the browser; only "configured: yes/no" is exposed).
     oanda_api_token: SecretStr = SecretStr("")

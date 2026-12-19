@@ -1,0 +1,121 @@
+"""Paper fill rules (pure). Every fill comes from a real quote; nothing here invents a price.
+
+Executable prices ("touch"):
+* quote has bid and ask -> buys pay the ask, sells receive the bid (``basis="quoted"``);
+* quote has only a last/one-sided price -> a modelled spread is put around it
+  (``basis="modelled"``), and every fill records that it was modelled.
+
+Order behaviour (no order book is simulated: an order fills in full or not at all):
+* market      buy at ask, sell at bid, plus adverse slippage;
+* limit       fills when the touch reaches the limit, at the touch (never worse than the limit);
+* stop        triggers when the touch crosses the stop, fills at the touch plus adverse slippage
+              (a gap through the stop fills at the gapped price, as it would in a market);
+* stop_limit  the stop arms a limit order; it fills only if the limit is still reachable.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import ROUND_HALF_EVEN, Decimal
+from typing import Literal
+
+Side = Literal["buy", "sell"]
+OrderType = Literal["market", "limit", "stop", "stop_limit"]
+PRICE_Q = Decimal("0.0000000001")
+BPS = Decimal(10_000)
+
+
+@dataclass(frozen=True)
+class CostModel:
+    slippage_bps: Decimal = Decimal(0)  # adverse, on market and stop (taker) fills only
+    model_spread_bps: Decimal = Decimal(0)  # full spread, used only when no bid/ask is quoted
+    fee_bps: Decimal = Decimal(0)  # on notional, every fill
+
+
+@dataclass(frozen=True)
+class Touch:
+    bid: Decimal
+    ask: Decimal
+    basis: Literal["quoted", "modelled"]
+
+
+@dataclass(frozen=True)
+class Fill:
+    price: Decimal
+    basis: Literal["quoted", "modelled"]
+    slippage_bps: Decimal
+    armed: bool = False  # a stop_limit armed on this same quote
+
+
+@dataclass(frozen=True)
+class Arm:
+    """A stop_limit's stop was hit but its limit is not reachable yet."""
+
+
+def q(x: Decimal) -> Decimal:
+    return x.quantize(PRICE_Q, rounding=ROUND_HALF_EVEN)
+
+
+def touch(bid: Decimal | None, ask: Decimal | None, last: Decimal | None,
+          model_spread_bps: Decimal) -> Touch | None:
+    if bid is not None and ask is not None and bid > 0 and ask >= bid:
+        return Touch(bid, ask, "quoted")
+    ref = last if last is not None else (bid if bid is not None else ask)
+    if ref is None or ref <= 0:
+        return None
+    half = ref * model_spread_bps / BPS / 2
+    return Touch(q(ref - half), q(ref + half), "modelled")
+
+
+def mid(t: Touch) -> Decimal:
+    return q((t.bid + t.ask) / 2)
+
+
+def _taker(side: Side, t: Touch, slip: Decimal) -> Fill:
+    px = t.ask * (1 + slip / BPS) if side == "buy" else t.bid * (1 - slip / BPS)
+    return Fill(q(px), t.basis, slip)
+
+
+def _limit_reachable(side: Side, limit: Decimal, t: Touch) -> bool:
+    return t.ask <= limit if side == "buy" else t.bid >= limit
+
+
+def _stop_hit(side: Side, stop: Decimal, t: Touch) -> bool:
+    return t.ask >= stop if side == "buy" else t.bid <= stop
+
+
+def evaluate(side: Side, otype: OrderType, t: Touch, cost: CostModel, *,
+             limit: Decimal | None = None, stop: Decimal | None = None,
+             armed: bool = False) -> Fill | Arm | None:
+    """What a working order does on this quote: fill, arm (stop_limit) or nothing."""
+    if otype == "market":
+        return _taker(side, t, cost.slippage_bps)
+    if otype == "limit":
+        if limit is None:
+            raise ValueError("limit order needs a limit price")
+        if _limit_reachable(side, limit, t):
+            return Fill(t.ask if side == "buy" else t.bid, t.basis, Decimal(0))
+        return None
+    if otype == "stop":
+        if stop is None:
+            raise ValueError("stop order needs a stop price")
+        return _taker(side, t, cost.slippage_bps) if _stop_hit(side, stop, t) else None
+    if otype == "stop_limit":
+        if stop is None or limit is None:
+            raise ValueError("stop-limit order needs stop and limit prices")
+        now_armed = armed or _stop_hit(side, stop, t)
+        if not now_armed:
+            return None
+        if _limit_reachable(side, limit, t):
+            return Fill(t.ask if side == "buy" else t.bid, t.basis, Decimal(0),
+                        armed=not armed)
+        return None if armed else Arm()
+    raise ValueError(f"unknown order type {otype}")
+
+
+def fee(price: Decimal, qty: Decimal, multiplier: Decimal, cost: CostModel) -> Decimal:
+    return q(price * qty * multiplier * cost.fee_bps / BPS)
+
+
+def opposite(side: Side) -> Side:
+    return "sell" if side == "buy" else "buy"

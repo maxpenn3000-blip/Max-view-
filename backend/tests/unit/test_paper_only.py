@@ -29,9 +29,32 @@ def test_market_data_layer_can_only_read():
             assert verb not in text, f"{verb} in {path}"
 
 
-def test_no_broker_order_endpoints_anywhere():
+def test_order_endpoints_exist_only_for_the_paper_account():
+    """Order/position routes live only in the paper router, all under /api/paper or /api/risk."""
+    import re
+
     forbidden = ["/orders", "/positions", "/trades", "submit_order(", "place_order("]
+    paper_router = APP / "api" / "routes" / "paper.py"
     for path in APP.rglob("*.py"):
+        if path == paper_router:
+            continue
         text = path.read_text()
         for needle in forbidden:
             assert needle not in text, f"{needle!r} found in {path}"
+    text = paper_router.read_text()
+    assert 'APIRouter(prefix="/api"' in text
+    routes = re.findall(r'@router\.\w+\("([^"]+)"', text)
+    assert routes and all(r.startswith(("/paper/", "/risk/")) for r in routes), routes
+
+
+def test_execution_and_risk_layers_have_no_network_clients():
+    for pkg in ("execution", "risk"):
+        for path in (APP / pkg).rglob("*.py"):
+            text = path.read_text()
+            for lib in ("httpx", "aiohttp", "requests", "websockets", "socket", "urllib"):
+                assert f"import {lib}" not in text and f"from {lib}" not in text, (lib, path)
+
+
+def test_the_paper_broker_is_the_only_execution_module():
+    names = {p.name for p in (APP / "execution").glob("*.py")}
+    assert names == {"__init__.py", "fills.py", "broker.py"}

@@ -14,6 +14,7 @@ dependencies = [
   "redis>=8.2",
   "httpx>=0.29",
   "defusedxml>=0.7",  # safe parsing of third-party RSS/Atom feeds
+  "tzdata>=2025.2",  # IANA zones for risk-session boundaries (slim images lack them)
 ]
 
 [project.optional-dependencies]
@@ -86,3 +87,9 @@ type = "forbidden"
 source_modules = ["app.api", "app.worker", "app.marketdata", "app.intel", "app.ta", "app.journal", "app.news"]
 forbidden_modules = ["app.execution"]
 allow_indirect_imports = true  # they may reach it only *through* app.risk
+
+[[tool.importlinter.contracts]]
+name = "Execution depends on no higher layer (risk calls execution, never the reverse)"
+type = "forbidden"
+source_modules = ["app.execution"]
+forbidden_modules = ["app.risk", "app.api", "app.worker", "app.journal", "app.services"]

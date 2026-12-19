@@ -11,6 +11,7 @@ import logging
 import os
 import signal
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from redis.asyncio import Redis
 
@@ -21,8 +22,10 @@ from app.marketdata.factory import build_providers, build_registry
 from app.marketdata.service import CandleService
 from app.persistence.db import make_engine, make_sessionmaker
 from app.realtime import CHANNEL_COMMANDS, CHANNEL_EVENTS, KEY_WORKER_HEARTBEAT
+from app.risk.engine import RiskEngine
 from app.services.news import NewsPoller, build_news_providers
 from app.services.scanner import Scanner
+from app.worker.paper import PaperWatcher
 from app.worker.quotes import QuoteHub
 
 log = logging.getLogger("traderview.worker")
@@ -49,7 +52,8 @@ async def heartbeat_loop(redis: Redis, interval: float, ttl: float, stop: asynci
 
 async def command_loop(redis: Redis, stop: asyncio.Event,
                        hub: QuoteHub | None = None, scanner: Scanner | None = None,
-                       news: NewsPoller | None = None) -> None:
+                       news: NewsPoller | None = None,
+                       paper: PaperWatcher | None = None) -> None:
     pubsub = redis.pubsub()
     await pubsub.subscribe(CHANNEL_COMMANDS)
     try:
@@ -77,6 +81,10 @@ async def command_loop(redis: Redis, stop: asyncio.Event,
                 scanner.trigger.set()
             elif cmd.get("type") == "news.poll" and news is not None:
                 news.trigger.set()
+            elif cmd.get("type") == "paper.changed" and paper is not None:
+                paper.reload.set()
+                if hub is not None:
+                    hub.reload_alerts.set()  # re-plan streams for new paper symbols
     finally:
         await pubsub.aclose()
 
@@ -89,7 +97,11 @@ async def run(stop: asyncio.Event | None = None) -> None:
     registry = build_registry(settings)
     providers = build_providers(settings, registry)
     sm = make_sessionmaker(engine)
-    hub = QuoteHub(redis, sm, providers)
+    risk = RiskEngine(sm, redis, starting_balance=Decimal(str(settings.paper_starting_balance)))
+    paper = PaperWatcher(risk)
+    hub = QuoteHub(redis, sm, providers,
+                   extra_symbols=paper.symbols if settings.worker_paper else None,
+                   quote_hooks=[paper.on_quote] if settings.worker_paper else None)
     scanner = Scanner(sm, redis, CandleService(sm, redis, providers),
                       interval=settings.scanner_interval_seconds)
     news = NewsPoller(sm, redis, build_news_providers(settings, registry),
@@ -100,10 +112,11 @@ async def run(stop: asyncio.Event | None = None) -> None:
         await asyncio.gather(
             heartbeat_loop(redis, settings.worker_heartbeat_seconds,
                            settings.worker_stale_after_seconds, stop),
-            command_loop(redis, stop, hub, scanner, news),
+            command_loop(redis, stop, hub, scanner, news, paper),
             *([hub.run(stop)] if settings.worker_quotes else []),
             *([scanner.run(stop)] if settings.worker_scanner else []),
             *([news.run(stop)] if settings.worker_news else []),
+            *([paper.run(stop)] if settings.worker_paper else []),
         )
     finally:
         await news.aclose()

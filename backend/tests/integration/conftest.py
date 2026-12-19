@@ -49,6 +49,7 @@ def _env() -> dict[str, str]:
         "TV_WORKER_QUOTES": "false",
         "TV_WORKER_SCANNER": "false",
         "TV_WORKER_NEWS": "false",
+        "TV_WORKER_PAPER": "false",
         "TV_OANDA_API_TOKEN": FAKE_OANDA_TOKEN, "TV_OANDA_ACCOUNT_ID": FAKE_OANDA_ACCOUNT,
         "ALEMBIC_DATABASE_URL": DB_URL or "",
     }
