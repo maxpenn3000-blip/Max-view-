@@ -11,14 +11,14 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import case, select
-from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_owner
 from app.domain import Timeframe
 from app.marketdata.service import AllSourcesFailed, CandleService, ChartData, NoSource
 from app.persistence.models import DetectionRow, Instrument
+from app.services.detections import record_detections
 from app.ta.engine import (
     DEFAULT_MODULES,
     MODULES,
@@ -27,13 +27,11 @@ from app.ta.engine import (
     analyze,
     parse_indicator,
 )
-from app.ta.model import DISCLAIMER, ENGINE_VERSION, Detection
+from app.ta.model import DISCLAIMER, ENGINE_VERSION
 
 router = APIRouter(prefix="/api", tags=["analysis"], dependencies=[Depends(require_owner)])
 
 MAX_ANALYSIS_BARS = 1500
-#: Only detections computed from real market data are written to the audit trail.
-AUDITED_FEEDS = {"realtime", "delayed", "historical"}
 
 
 def _csv(value: str | None) -> list[str]:
@@ -64,39 +62,6 @@ def analysis_json(a: Analysis, data: ChartData) -> dict[str, Any]:
             "window_dependent": d.kind in WINDOW_DEPENDENT_KINDS} for d in a.detections],
         "notes": a.notes, "disclaimer": a.disclaimer,
     }
-
-
-async def record_detections(sm: async_sessionmaker[AsyncSession], instrument_id: int,
-                            dets: list[Detection], *, source: str, feed_class: str) -> int:
-    """Upsert into the audit table. The first sighting is kept; status moves are timestamped."""
-    if not dets or feed_class not in AUDITED_FEEDS:
-        return 0
-    rows = []
-    for d in dets:
-        j = d.model_dump(mode="json")
-        rows.append({
-            "id": d.id, "instrument_id": instrument_id, "timeframe": d.timeframe,
-            "kind": d.kind.value, "direction": d.direction.value, "formed_at": d.formed_at,
-            "detected_at": d.detected_at, "status": d.status.value, "levels": j["levels"],
-            "invalidation": d.invalidation, "invalidation_level": d.invalidation_level,
-            "explanation": d.explanation, "params": j["params"], "history": j["history"],
-            "engine_version": ENGINE_VERSION, "source": source, "feed_class": feed_class})
-    async with sm() as db:
-        for i in range(0, len(rows), 500):
-            stmt = insert(DetectionRow).values(rows[i:i + 500])
-            ex = stmt.excluded
-            stmt = stmt.on_conflict_do_update(index_elements=["id"], set_={
-                "status": ex.status, "levels": ex.levels, "history": ex.history,
-                "invalidation_level": ex.invalidation_level, "explanation": ex.explanation,
-                "engine_version": ex.engine_version, "source": ex.source,
-                "feed_class": ex.feed_class, "last_seen_at": ex.last_seen_at,
-                "status_changed_at": case(
-                    (DetectionRow.status != ex.status, ex.status_changed_at),
-                    else_=DetectionRow.status_changed_at),
-            })
-            await db.execute(stmt)
-        await db.commit()
-    return len(rows)
 
 
 @router.get("/analysis", response_model=None)

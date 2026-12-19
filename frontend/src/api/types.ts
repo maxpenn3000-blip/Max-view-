@@ -134,6 +134,10 @@ export interface PaneConfig {
   indicators: IndicatorConf[];
   drawings: Drawing[];
   analysis?: AnalysisConf;
+  /** "tug" shows the Tug-of-War view instead of the candlestick chart (same data). */
+  view?: "candles" | "tug";
+  /** Manual Entry / Stop-loss / Take-profit levels shown on the Tug-of-War track. */
+  levels?: { entry?: number | null; stop?: number | null; target?: number | null };
 }
 
 export type DetectionStatus = "unconfirmed" | "confirmed" | "mitigated" | "invalidated";
@@ -194,4 +198,56 @@ export interface SavedLayout {
   is_default: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export interface SnapshotMetrics {
+  bars: number;
+  last?: number; last_time?: string; last_bar_complete?: boolean;
+  chg_1d?: number | null; chg_1w?: number | null; chg_1m?: number | null;
+  rsi14?: number | null; dist_sma50?: number | null; dist_sma200?: number | null;
+  atr_pct?: number | null; high_20d?: number; low_20d?: number; from_high_20d?: number | null;
+  new_high_20d?: boolean; new_low_20d?: boolean; rvol?: number | null; dollar_volume?: number | null;
+}
+export interface RecentDetection {
+  id: string; timeframe: Timeframe; kind: string; direction: "bullish" | "bearish" | "neutral";
+  status: DetectionStatus; detected_at: string;
+}
+export interface SnapshotRow {
+  symbol: string; name: string; asset_class: AssetClass; sector: string | null; proxies: string[];
+  status: "ok" | "pending" | "no_source" | "error";
+  reason?: string; computed_at?: string; kind?: "candles" | "line";
+  provenance?: Provenance; metrics?: SnapshotMetrics; recent?: RecentDetection[];
+}
+export interface SnapshotsPayload {
+  meta: { finished_at: string; duration_s: number; scanned: number; ok: number; errors: number } | null;
+  rows: SnapshotRow[];
+}
+
+export interface PairStats {
+  n: number; window_start: string | null; window_end: string | null;
+  correlation: number | null; beta: number | null; lead_lag: number; lead_lag_corr: number | null;
+  chunk_correlations: (number | null)[]; stable: boolean;
+}
+export type EvidenceState = "agree" | "disagree" | "neutral" | "not_holding" | "insufficient_data" | "missing_data";
+export interface Evidence {
+  symbol: string; group: string; expected_sign: number; mechanism: string; state: EvidenceState;
+  note: string; feed_class: FeedClass | null; source: string | null; stats: PairStats | null;
+  move_return: number | null; move_z: number | null; limitations: string[]; counted: boolean;
+}
+export type ConfirmationState = "agree" | "disagree" | "mixed" | "missing_data" | "insufficient_evidence";
+export interface ConfirmationPayload {
+  symbol: string; timeframe: Timeframe; direction: "bullish" | "bearish" | "neutral"; as_of: string;
+  state: ConfirmationState; summary: string; evidence: Evidence[]; limitations: string[];
+  params: Record<string, number>; graph_version: string; engine_version: string; disclaimer: string;
+  run_id: number; created_at: string; detection_id: string | null;
+}
+
+export interface NewsItem {
+  id: string; source: string; publisher: string | null; published_at: string; headline: string;
+  summary: string | null; url: string; author: string | null; symbols: string[]; categories: string[];
+  fetched_at: string;
+}
+export interface NewsSource {
+  id: string; name: string; kind: "api" | "rss"; enabled: boolean; reason: string | null; url: string | null;
+  last_poll: { polled_at: string; ok: boolean; error: string | null; fetched: number; inserted: number } | null;
 }

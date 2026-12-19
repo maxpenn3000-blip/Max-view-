@@ -1,5 +1,99 @@
 # TraderView: status
 
+## Milestone 5: Heatmaps, screener, news, cross-market confirmation (+ Tug-of-War view). Status: complete (pending your review)
+
+Verified 2026-12-19 on the full Docker Compose stack through nginx (**43/43 browser checks**,
+7 of them new for M5), with **172 backend tests** and **73 frontend tests**. Heatmap,
+screener, confirmation and Tug-of-War screenshots use real Coinbase data at the time of the
+run. News headlines are real Federal Reserve and EIA releases.
+
+Confirmation states and detections are **evidence, not trading signals**. Every response and
+panel says so.
+
+### Works (tested)
+
+| Area | What works | Evidence |
+|---|---|---|
+| Market snapshots (worker) | Every 5 min (or on "Rescan now") the worker computes daily metrics for each instrument with a ready source: 1D/1W/1M change, RSI 14, distance from the 50/200-day averages, ATR %, 20-day high/low flags, relative volume, 20-day $ volume. It also scans 15m, 30m and 4h for recent detections (last 3 closed bars), which are written to the audit trail | Unit + integration tests; live scan on Docker 5/5 ok |
+| Heatmap | Squarified treemap of **all 66 instruments**. Group by asset class or sector. Size equal, or by 20-day $ volume (√-scaled; instruments without volume are sized at the median and flagged). 7 colour metrics: 1D/1W/1M change, RSI, relative volume, vs 200D average, ATR %. Diverging blue↔grey↔red or single-hue scales, value printed on every tile. **No-data tiles say why.** Click opens the chart | Unit tests (layout areas, no overlap, colours) + component tests + e2e (`m5-01`) |
+| Screener | Every instrument, sortable (missing values always last), filters: text, asset class, numeric ranges (a missing value never passes a range), 20D high/low, recent detection by kind, direction and timeframe (15m/30m/4h). 9 presets (bullish/bearish BOS/CHoCH, fresh FVG, sweep, new 20D high/low, RSI ≥70/≤30, RVOL ≥2) | Unit + component tests + e2e (`m5-02`) |
+| Relationship graph (`app/intel`, pure) | ~55 documented relationships (sign + mechanism) between markets, plus **independence groups**: SPX/SPY/ES1! etc. count as one exposure, so the same market is never counted twice as evidence | Unit tests on graph integrity |
+| Relationship statistics | Log-return correlation, beta, lead/lag (±3 bars), each reported **with its n and window**, plus stability across 3 sub-windows | Unit tests |
+| Cross-market confirmation | `GET /api/confirmation`. **Imports nothing from the TA engine** (a new import-linter contract enforces it). Uses only bars closed by the detection time (no look-ahead); stale series count as missing data. A relationship must currently hold (sign and minimum correlation) to vote, and a move must be meaningful (z ≥ 0.5). One vote per independence group. States: agree / disagree / mixed / missing_data / insufficient_evidence, with a summary, per-market evidence and limitations (overlap, delayed data, unstable correlation, missing markets). One disagreeing market alone gives *insufficient evidence*, not *disagree*. Every run is stored in `confirmation_runs` with engine and graph versions | 14 unit tests + 5 integration tests + e2e (`m5-05`: a real BTC FVG returned *insufficient evidence*, with ETH n=119, r=0.87) |
+| Confirmation in the UI | "Check related markets" on each detection (on demand, because it loads several series and writes an audit row); "Related markets" in the analysis panel shows each relationship's live statistics | Component tests + e2e |
+| News | `NewsProvider` contract; **official RSS adapter** (Fed press releases, EIA Today in Energy: free, no key, parsed with defusedxml); **Alpaca News** adapter (Benzinga headlines, uses your Alpaca keys). Stored deduplicated in `news_items`, tickers mapped to TraderView symbols (BTCUSD → BTC/USD). The worker polls every 5 min, and each source's health is shown. `GET /api/news` (symbol, source, category, text, paging), `/api/news/sources`. News page: headline + summary + link to the publisher, symbol chips, filters. Nothing is summarised, scored or rewritten | 9 unit + 1 integration + 2 component tests + e2e (`m5-03`: 39 real items live) |
+| **Tug-of-War view** (your request) | A per-pane toggle next to Candles, using the **same candles query and live quote stream**. Price ruler with the forming candle (body open→live price, wicks to high/low), Open anchor, High/Low ghost markers noting when in the round they were set, live-price callout with change since open. Spring-animated knot and rope (`requestAnimationFrame`, no per-frame React renders, respects reduced-motion). Rope tightens and glows with volume vs its 20-bar average. Fading trail of the round's path. Pressure meter. MM:SS (H:MM:SS for 4h/1D) countdown to bar close, which stamps a summary card into Recent Rounds at 00:00. Entry / Stop-loss / Take-profit pins (off-scale pins are clamped with an arrow, and a wrong-side stop gets a warning). View and levels are saved with the layout | 13 model tests + 4 component tests + toggle test + layout test + e2e (`m5-04`, `m5-06`) |
+
+### Tug-of-War: what the pressure meter really is
+
+- **Order Flow** is used only when every tick carries the aggressor side and size. None of the
+  current free feeds forward that: the Coinbase and Kraken *ticker* channels give bid/ask/last
+  only. So today the meter always reads **"Price Pressure Proxy"** and says which method it
+  is using:
+  1. **tick direction**: up-moves vs down-moves weighted by size, from at least 5 price changes;
+  2. **bar geometry**: where the price sits in the bar's range, used until enough ticks arrive;
+  3. **"insufficient data"**: with no movement at all, no value is shown.
+- A bar the candles API hasn't returned yet is opened from the **first observed tick** and
+  labelled so. If no bar is in progress (market closed), the view says so and shows nothing.
+- The volume ratio uses bar volume from the candles API, so it updates on the chart's refresh
+  cycle (15 s intraday), not tick by tick.
+- Round cards record the values **as observed live at 00:00**; the provider's final bar can
+  differ slightly, and the card says so on hover.
+- Levels are manual for now; paper-trade positions will feed them in M6.
+
+### Not verified / limitations
+
+- **Live data is crypto-only in this environment.** Forex, stocks, ETFs and FRED need your
+  free keys, so 61 of 66 heatmap tiles show "no source". Confirmation for equities and FX
+  therefore returns *missing data* until keys are added.
+- **Alpaca News is not verified live** (no keys here): it is built to the published API and
+  covered by recorded-shape tests.
+- Relationship signs come from documented economic mechanisms. Whether each one *currently
+  holds* is measured on every run; a relationship that doesn't hold doesn't vote.
+- The snapshot RSI/ATR use daily bars; the screener's detection columns use 15m/30m/4h.
+- **Deferred, not built:** EIA data series (needs an EIA key), NOAA weather, CFTC COT
+  positioning, and the economic calendar. There is no free official calendar API reachable
+  from here. Placeholder or scraped data would break the no-fabrication rule.
+- Session-only workaround for this sandbox: hosts allowed mid-session (Fed, EIA) don't
+  resolve inside containers, so the e2e run routed the worker through the sandbox proxy with a
+  scratch override. On your machine no override is needed.
+
+### Bugs found and fixed during this milestone
+
+1. **Duplicate order blocks (pre-existing since M4).** Two consecutive structure breaks could
+   select the same order-block candle, so it was reported twice. The duplicate made the audit
+   upsert fail for SOL/USD on the first live scan. Fixed in the detector; also, the audit
+   writer now skips and logs repeated IDs. A new hypothesis test over 60 random series fails
+   on the old code.
+2. **Coinbase HTTP 400 on the live tail (pre-existing since M3).** When a 300-bar chunk
+   boundary fell after "now", the adapter requested a chunk starting in the future; the
+   candle service then failed over to Kraken. Chunks now stop at the current time.
+   Regression test added.
+3. **Tug-of-War round cards lost their volume and pressure.** At 00:00 they were read from
+   the render after the round had ended. Now stamped from a snapshot of the round's last live
+   render. Caught by the component test.
+4. EIA's feed rejected the narrow `Accept` header (HTTP 406). It is broader now; verified live.
+5. Four of my own test expectations were wrong (ruler tick counts, the number of price
+   changes, price formatting). I checked each against the code's definition before changing
+   the test.
+
+### Remaining work
+
+- **M6:** paper trading with backend-enforced risk limits, and the journal. Open positions
+  will feed the Tug-of-War Entry/SL/TP pins.
+- **M7:** hardening, backups, performance, and a security review.
+- Carried over:
+  - Real **Order Flow** for the pressure meter: subscribe to Coinbase `matches` / Kraken
+    `trade` (every trade with aggressor side), aggregate per bar in the worker, and add the
+    fields to quote events. The client already switches automatically.
+  - EIA series, NOAA, COT and the economic calendar (each needs a key or an approved source).
+  - Alerts on detections and on confirmation state changes.
+  - Editable detector and confirmation parameters in the UI; dragging drawing anchors.
+  - Live verification of OANDA, Alpaca (market data and news) and FRED once you add keys.
+  - Futures and metals data (needs approval of a paid feed).
+
+---
+
 ## Milestone 4: Technical analysis & drawing tools. Status: complete (pending your review)
 
 Verified 2026-12-19 on the full Docker Compose stack through nginx (**36/36 browser checks**,
@@ -64,8 +158,7 @@ every individual detection say so.
 
 ### Remaining work
 
-- **M5:** heatmaps, screener, news, and the cross-market confirmation engine (independent of
-  the primary detection).
+- ~~M5~~ done (see above).
 - **M6:** paper trading with backend-enforced risk limits, and the trade journal.
 - **M7:** hardening, backups, performance, and a security review.
 - Carried over:
@@ -191,8 +284,8 @@ API, worker, nginx + SPA) and on plain PostgreSQL 16.
 | Milestone | Scope |
 |---|---|
 | ~~3: Market data & charting~~ | Done (see above). Open: live verification of OANDA, Alpaca and FRED once keys are in `.env` |
-| **4: TA & drawing tools** | Indicators (MA, RSI, MACD, ATR, volume) and detectors (FVG, order blocks, BOS, CHoCH, liquidity sweeps, equal highs/lows, S/R, Fibonacci, opening-range breakouts), each with symbol, timeframe, detection time, levels, direction, confirmation status and invalidation, never presented as a signal; drawing tools persisted per layout |
-| 5: Heatmaps, screener, intelligence | Heatmap, screener, cross-market confirmation engine (independent of the primary signal), EIA/NOAA/COT adapters, news and calendar |
+| ~~4: TA & drawing tools~~ | Indicators (MA, RSI, MACD, ATR, volume) and detectors (FVG, order blocks, BOS, CHoCH, liquidity sweeps, equal highs/lows, S/R, Fibonacci, opening-range breakouts), each with symbol, timeframe, detection time, levels, direction, confirmation status and invalidation, never presented as a signal; drawing tools persisted per layout |
+| ~~5: Heatmaps, screener, intelligence~~ | Done (see above), plus the Tug-of-War view. Deferred: EIA/NOAA/COT adapters and the economic calendar |
 | 6: Paper trading, risk, journal | Paper broker, server-side risk engine with lockout, journal |
 | 7: Hardening | Security review, load tests, backups, deployment guide |
 

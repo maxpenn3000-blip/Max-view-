@@ -52,7 +52,8 @@ class CoinbaseProvider(MarketDataProvider):
         step = timedelta(seconds=GRANULARITY[timeframe] * MAX_BARS)
         bars: dict[datetime, Candle] = {}
         cursor = start
-        while cursor < end:
+        # Chunks are 300 bars; a chunk that would start in the future is rejected (HTTP 400).
+        while cursor < min(end, now):
             chunk_end = min(end, cursor + step)
             rows = await self.http.get_json(
                 f"/products/{provider_symbol}/candles",

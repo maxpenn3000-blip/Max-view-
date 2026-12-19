@@ -18,8 +18,11 @@ from app import __version__
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.marketdata.factory import build_providers, build_registry
+from app.marketdata.service import CandleService
 from app.persistence.db import make_engine, make_sessionmaker
 from app.realtime import CHANNEL_COMMANDS, CHANNEL_EVENTS, KEY_WORKER_HEARTBEAT
+from app.services.news import NewsPoller, build_news_providers
+from app.services.scanner import Scanner
 from app.worker.quotes import QuoteHub
 
 log = logging.getLogger("traderview.worker")
@@ -45,7 +48,8 @@ async def heartbeat_loop(redis: Redis, interval: float, ttl: float, stop: asynci
 
 
 async def command_loop(redis: Redis, stop: asyncio.Event,
-                       hub: QuoteHub | None = None) -> None:
+                       hub: QuoteHub | None = None, scanner: Scanner | None = None,
+                       news: NewsPoller | None = None) -> None:
     pubsub = redis.pubsub()
     await pubsub.subscribe(CHANNEL_COMMANDS)
     try:
@@ -69,6 +73,10 @@ async def command_loop(redis: Redis, stop: asyncio.Event,
                 except Exception:  # noqa: BLE001 - fall back to the periodic reload
                     log.exception("alert reload failed")
                 hub.reload_alerts.set()  # also re-plan which symbols to stream
+            elif cmd.get("type") == "scanner.run" and scanner is not None:
+                scanner.trigger.set()
+            elif cmd.get("type") == "news.poll" and news is not None:
+                news.trigger.set()
     finally:
         await pubsub.aclose()
 
@@ -78,18 +86,27 @@ async def run(stop: asyncio.Event | None = None) -> None:
     stop = stop or asyncio.Event()
     redis = Redis.from_url(settings.redis_url, decode_responses=True)
     engine = make_engine(settings.database_url)
-    providers = build_providers(settings, build_registry(settings))
-    hub = QuoteHub(redis, make_sessionmaker(engine), providers)
+    registry = build_registry(settings)
+    providers = build_providers(settings, registry)
+    sm = make_sessionmaker(engine)
+    hub = QuoteHub(redis, sm, providers)
+    scanner = Scanner(sm, redis, CandleService(sm, redis, providers),
+                      interval=settings.scanner_interval_seconds)
+    news = NewsPoller(sm, redis, build_news_providers(settings, registry),
+                      interval=settings.news_interval_seconds)
     log.info("worker %s starting (paper-only build); quote sources: %s", __version__,
              ", ".join(sorted(providers)) or "none")
     try:
         await asyncio.gather(
             heartbeat_loop(redis, settings.worker_heartbeat_seconds,
                            settings.worker_stale_after_seconds, stop),
-            command_loop(redis, stop, hub),
+            command_loop(redis, stop, hub, scanner, news),
             *([hub.run(stop)] if settings.worker_quotes else []),
+            *([scanner.run(stop)] if settings.worker_scanner else []),
+            *([news.run(stop)] if settings.worker_news else []),
         )
     finally:
+        await news.aclose()
         for p in providers.values():
             await p.aclose()
         await engine.dispose()

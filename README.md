@@ -3,15 +3,21 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** Milestone 4 (technical analysis & drawing tools) complete. Charts show
-server-computed indicators (MA, RSI, MACD, ATR, relative volume) and explained, auditable
-pattern detections (BOS/CHoCH, order blocks, FVGs, sweeps, equal highs/lows, S/R, Fibonacci,
-opening-range breakouts, volume spikes). These are pattern detection, **not trading
-signals**. Crypto works with no keys (Coinbase, Kraken fallback); forex, US stocks/ETFs and
-FRED indices activate when you add free keys to `.env`.
+**Status:** Milestone 5 complete:
+- **Heatmap** of all 66 instruments with 7 colour metrics.
+- **Screener** over daily metrics and recent 15m/30m/4h detections.
+- **News** from official Fed/EIA feeds, plus Alpaca News with your keys.
+- **Cross-market confirmation engine**, independent of the TA engine and audited.
+- **Tug-of-War view**: an alternative to candlesticks on the same live stream.
+
+Earlier milestones provide charts, server-computed indicators and explained pattern detections.
+None of it is a trading signal. Crypto works with no keys (Coinbase, Kraken fallback); forex,
+US stocks/ETFs and FRED indices activate when you add free keys to `.env`.
 See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-![Analysis](docs/screenshots/m4-01-analysis-btc-15m.png)
+![Tug-of-War view](docs/screenshots/m5-06-tug-of-war.png)
+
+![Heatmap](docs/screenshots/m5-01-heatmap.png)
 
 ## Run it (Docker)
 
@@ -58,10 +64,14 @@ backend/app/
   catalog/     instruments for all 7 asset classes + coverage reporting
   persistence/ SQLAlchemy models; migrations/ holds Alembic
   alerts/      pure price-alert crossing rules
-  ta/          pure, deterministic TA engine: indicators + pattern detectors (no I/O)
-  api/         FastAPI routes (auth, system, market, candles, analysis, alerts, layouts, WebSocket)
-  worker/      heartbeat, commands, live quote hub + alert evaluation
+  ta/          pure, deterministic TA engine: indicators + pattern detectors + daily snapshot metrics
+  intel/       pure confirmation engine: relationship graph, return statistics (never imports ta/)
+  news/        news adapters: official RSS (Fed, EIA), Alpaca News
+  services/    scanner (snapshots), confirmation runs, news polling, detection audit
+  api/         FastAPI routes (auth, system, market, candles, analysis, intel, news, alerts, layouts, WebSocket)
+  worker/      heartbeat, commands, live quotes + alerts, snapshot scanner, news poller
   execution/   paper-only constant; reachable only via risk/
-  risk/ ta/ intel/ news/ journal/   later milestones (boundaries already enforced)
-frontend/src/  React + TypeScript (Vite); charts/ uses Lightweight Charts 5.4 (Apache-2.0, attribution shown)
+  risk/ journal/   Milestone 6 (boundaries already enforced)
+frontend/src/  React + TypeScript (Vite); charts/ uses Lightweight Charts 5.4 (Apache-2.0, attribution shown);
+               heatmap/ screener/ tug/ hold the pure logic behind those views
 ```

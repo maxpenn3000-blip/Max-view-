@@ -12,3 +12,4 @@ __pycache__/
 frontend/test-results/
 *.log
 *.tsbuildinfo
+dump.rdb

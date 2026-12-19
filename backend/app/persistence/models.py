@@ -192,3 +192,42 @@ class DetectionRow(Base):
                                                    server_default=func.now())
     status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
                                                         server_default=func.now())
+
+
+class ConfirmationRun(Base):
+    """Audit of every cross-market confirmation evaluation, with its full evidence."""
+
+    __tablename__ = "confirmation_runs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    detection_id: Mapped[str | None] = mapped_column(String(200))
+    timeframe: Mapped[str] = mapped_column(String(4))
+    direction: Mapped[str] = mapped_column(String(8))
+    as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    state: Mapped[str] = mapped_column(String(24))
+    result: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    engine_version: Mapped[str] = mapped_column(String(32))
+    graph_version: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())
+
+
+class NewsItem(Base):
+    """A headline from a news source: linked, not republished in full."""
+
+    __tablename__ = "news_items"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source: Mapped[str] = mapped_column(String(32))
+    external_id: Mapped[str] = mapped_column(String(200))
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    headline: Mapped[str] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    author: Mapped[str | None] = mapped_column(String(200))
+    publisher: Mapped[str | None] = mapped_column(String(100))
+    symbols: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    categories: Mapped[list[str]] = mapped_column(JSONB, default=list)
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                 server_default=func.now())

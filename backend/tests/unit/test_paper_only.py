@@ -22,8 +22,8 @@ def test_market_data_layer_can_only_read():
     from app.marketdata.http import ProviderHTTP
 
     public = {n for n in vars(ProviderHTTP) if not n.startswith("_")}
-    assert public == {"get_json", "aclose"}
-    for path in (APP / "marketdata").rglob("*.py"):
+    assert public == {"get_json", "get_text", "aclose"}
+    for path in [*(APP / "marketdata").rglob("*.py"), *(APP / "news").rglob("*.py")]:
         text = path.read_text()
         for verb in (".post(", ".put(", ".patch(", ".delete(", 'method="POST"'):
             assert verb not in text, f"{verb} in {path}"

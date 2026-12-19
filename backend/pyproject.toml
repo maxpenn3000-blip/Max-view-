@@ -1,6 +1,6 @@
 [project]
 name = "traderview-backend"
-version = "0.2.0"
+version = "0.5.0"
 description = "TraderView backend: market data, analysis, paper execution (paper-only)"
 requires-python = ">=3.12"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
   "alembic>=1.20",
   "redis>=8.2",
   "httpx>=0.29",
+  "defusedxml>=0.7",  # safe parsing of third-party RSS/Atom feeds
 ]
 
 [project.optional-dependencies]
@@ -62,15 +63,21 @@ source_modules = ["app.ta", "app.intel"]
 forbidden_modules = ["app.execution", "app.risk", "app.persistence", "app.api", "app.realtime", "app.marketdata", "sqlalchemy", "redis", "httpx", "fastapi"]
 
 [[tool.importlinter.contracts]]
+name = "Confirmation engine is independent of the primary signal (no TA imports)"
+type = "forbidden"
+source_modules = ["app.intel"]
+forbidden_modules = ["app.ta"]
+
+[[tool.importlinter.contracts]]
 name = "Domain model depends on nothing inside the app"
 type = "forbidden"
 source_modules = ["app.domain"]
 forbidden_modules = ["app.api", "app.persistence", "app.marketdata", "app.execution", "app.risk", "app.realtime", "app.worker", "app.catalog", "app.core"]
 
 [[tool.importlinter.contracts]]
-name = "Market data never touches execution or risk"
+name = "Market data and news never touch execution or risk"
 type = "forbidden"
-source_modules = ["app.marketdata"]
+source_modules = ["app.marketdata", "app.news"]
 forbidden_modules = ["app.execution", "app.risk", "app.api"]
 
 [[tool.importlinter.contracts]]

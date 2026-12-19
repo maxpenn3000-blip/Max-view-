@@ -56,7 +56,7 @@ def test_status_shows_every_component_healthy(client):
             break
         time.sleep(0.3)
     assert s["api"]["ok"]
-    assert s["database"]["ok"] and s["database"]["migration"] == "0003_detections"
+    assert s["database"]["ok"] and s["database"]["migration"] == "0004_intel_and_news"
     assert s["database"]["instruments"] == 66
     assert s["redis"]["ok"]
     assert s["worker"]["ok"] and s["worker"]["last_heartbeat_age_s"] < 5
@@ -269,3 +269,20 @@ async def test_websocket_client_cap(server, client):
             pass
     for ws in open_:
         await ws.close()
+
+
+def test_layout_keeps_tug_view_and_levels(client):
+    pane = {"symbol": "BTC/USD", "timeframe": "15m", "view": "tug",
+            "levels": {"entry": 97000.5, "stop": 96500, "target": None}}
+    body = {"name": "Tug", "config": {"grid": "1x1", "panes": [pane]}}
+    r = client.post("/api/layouts", json=body)
+    assert r.status_code == 201, r.text
+    got = client.get(f"/api/layouts/{r.json()['id']}").json()["config"]["panes"][0]
+    assert got["view"] == "tug"
+    assert got["levels"] == {"entry": 97000.5, "stop": 96500, "target": None}
+    old = client.post("/api/layouts", json=LAYOUT).json()  # older layouts default to candles
+    assert old["config"]["panes"][0]["view"] == "candles"
+    for bad in ({"view": "renko"}, {"levels": {"entry": -1}}, {"levels": {"entry": "nan"}},
+                {"levels": {"size": 2}}):
+        body = {"name": "Bad", "config": {"grid": "1x1", "panes": [pane | bad]}}
+        assert client.post("/api/layouts", json=body).status_code == 422, bad

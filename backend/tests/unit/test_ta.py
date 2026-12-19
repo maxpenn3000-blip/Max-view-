@@ -354,3 +354,14 @@ def test_ta_never_uses_timedelta_of_wall_clock():
     src = inspect.getsource(eng)
     assert "datetime.now" not in src and "time.time" not in src
     _ = timedelta  # imported for fixtures
+
+
+@settings(max_examples=60, deadline=None)
+@given(st.integers(min_value=0, max_value=100_000))
+def test_detection_ids_are_unique_on_any_series(seed):
+    """Regression (found on live SOL/USD 15m): two consecutive breaks could select the same
+    order-block candle and report it twice, which broke the audit upsert."""
+    cs = _random_walk(random.Random(seed), 300)
+    a = analyze(cs, symbol="S", timeframe=TF, asset_class="crypto", modules=list(MODULES))
+    ids = [d.id for d in a.detections]
+    assert len(ids) == len(set(ids))

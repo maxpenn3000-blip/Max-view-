@@ -47,6 +47,8 @@ def _env() -> dict[str, str]:
         "TV_LOGIN_ATTEMPTS_PER_MINUTE": "1000",
         # Deterministic tests drive their own QuoteHub; the shared worker stays quiet.
         "TV_WORKER_QUOTES": "false",
+        "TV_WORKER_SCANNER": "false",
+        "TV_WORKER_NEWS": "false",
         "TV_OANDA_API_TOKEN": FAKE_OANDA_TOKEN, "TV_OANDA_ACCOUNT_ID": FAKE_OANDA_ACCOUNT,
         "ALEMBIC_DATABASE_URL": DB_URL or "",
     }

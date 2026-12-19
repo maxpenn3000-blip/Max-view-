@@ -321,6 +321,71 @@ check("replay shows only detections already known at the replayed bar (no window
 await page.screenshot({ path: `${OUT}/m4-04-replay-analysis.png` });
 await pane(0).getByRole("button", { name: "Exit replay" }).click();
 
+// ------------------------------------------------------------------ Milestone 5
+// Cross-market confirmation of a recorded detection (independent engine, audited run).
+if (!(await pane(0).locator(".analysis-panel").isVisible())) await pane(0).getByRole("button", { name: /^Analysis/ }).click();
+const dirRow = pane(0).locator(".det.bullish .det-row, .det.bearish .det-row").first();
+await dirRow.click();
+await pane(0).getByRole("button", { name: "Check related markets" }).click();
+const cstate = pane(0).locator(".cstate").first();
+await cstate.waitFor({ timeout: 60000 });
+const stateTxt = await cstate.getAttribute("data-state");
+check("confirmation engine returns an audited state with evidence statistics and limitations",
+      ["agree", "disagree", "mixed", "missing_data", "insufficient_evidence"].includes(stateTxt ?? "")
+      && /run #\d+/.test((await pane(0).getByTestId("confirmation").textContent()) ?? ""), stateTxt ?? "");
+await page.screenshot({ path: `${OUT}/m5-05-confirmation.png` });
+
+// Tug-of-War view: same candles + live quotes, honest pressure label, countdown, toggle back.
+await pane(0).getByRole("button", { name: "Tug-of-War" }).click();
+const tugView = pane(0).getByTestId("tug-view");
+await tugView.waitFor({ timeout: 5000 });
+await page.waitForTimeout(6000);
+const plabel = (await pane(0).getByTestId("pressure-label").textContent()) ?? "";
+const cd = (await pane(0).getByTestId("round-countdown").textContent()) ?? "";
+check("Tug-of-War view: live bar, labelled pressure meter, round countdown",
+      /Price Pressure Proxy|Order Flow/.test(plabel) && /\d{2}:\d{2}/.test(cd)
+      && (await pane(0).getByTestId("open-anchor").isVisible()), `${plabel} · ${cd}`);
+await page.screenshot({ path: `${OUT}/m5-04-tug-of-war-2x2.png` });
+await pane(0).getByRole("button", { name: "Candles" }).click();
+check("toggle back to candlesticks is instant (chart kept mounted)",
+      !(await tugView.isVisible()) && (await pane(0).locator(".chart-host canvas").first().isVisible()));
+
+// Heatmap: every instrument has a tile; tiles without data say why; click opens the chart.
+await page.getByRole("link", { name: "Heatmaps" }).click();
+await page.locator('.hm-tile[data-symbol="BTC/USD"][data-status="ok"]').waitFor({ timeout: 60000 });
+const hmTiles = await page.locator(".hm-tile").count();
+const noData = await page.locator('.hm-tile[data-status="no_source"]').first().getAttribute("title");
+check("heatmap: one tile per instrument, no-data tiles explain why", hmTiles === 66 && /source/i.test(noData ?? ""),
+      `${hmTiles} tiles`);
+await page.getByLabel("Colour metric").selectOption("rsi14");
+await page.screenshot({ path: `${OUT}/m5-01-heatmap.png` });
+await page.locator('.hm-tile[data-symbol="ETH/USD"]').click();
+await page.waitForURL(/\/charts/);
+check("heatmap tile opens its chart", true);
+
+// Screener
+await page.getByRole("link", { name: "Screener" }).click();
+await page.getByTestId("screener-count").waitFor();
+await page.locator('tbody tr[data-symbol="BTC/USD"]').waitFor({ timeout: 30000 });
+const allRows = await page.locator("tbody tr").count();
+await page.getByRole("button", { name: "Bullish BOS/CHoCH" }).click();
+const bullRows = await page.locator("tbody tr").count();
+check("screener lists every instrument and filters by recent detections", allRows === 66 && bullRows < allRows,
+      `${allRows} rows, ${bullRows} bullish structure`);
+await page.getByRole("button", { name: "Clear" }).click();
+await page.locator("th button", { hasText: "1D %" }).click();
+await page.screenshot({ path: `${OUT}/m5-02-screener.png` });
+
+// News: official feeds polled by the worker, source health shown.
+await page.getByRole("link", { name: "News" }).click();
+await page.locator(".news-item").first().waitFor({ timeout: 30000 });
+const newsCount = await page.locator(".news-item").count();
+check("news: real headlines from official feeds, linked to the publisher, source health shown",
+      newsCount > 0 && (await page.locator(".news-headline").first().getAttribute("href"))?.startsWith("https://")
+      && (await page.getByTestId("news-sources").getByText(/off · Needs TV_ALPACA_KEY_ID/).isVisible()),
+      `${newsCount} items`);
+await page.screenshot({ path: `${OUT}/m5-03-news.png` });
+
 const mobile = await browser.newContext({ ...devices["iPhone 15"] });
 await mobile.addCookies(await ctx.cookies());
 const m = await mobile.newPage();

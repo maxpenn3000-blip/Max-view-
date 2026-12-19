@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     worker_heartbeat_seconds: float = 5.0
     worker_stale_after_seconds: float = 20.0
     worker_quotes: bool = True  # live quotes + alert evaluation in the worker
+    worker_scanner: bool = True  # market snapshots for heatmap / screener
+    scanner_interval_seconds: float = 300.0
+    worker_news: bool = True  # poll news sources
+    news_interval_seconds: float = 300.0
+    # Official RSS feeds to poll (ids from app.news.rss.FEEDS); comma-separated in the env.
+    news_feeds: str = "fed_press,eia_today"
 
     # Provider credentials (never sent to the browser; only "configured: yes/no" is exposed).
     oanda_api_token: SecretStr = SecretStr("")

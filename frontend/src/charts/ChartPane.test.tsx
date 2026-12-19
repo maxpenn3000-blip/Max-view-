@@ -228,4 +228,21 @@ describe("ChartPane", () => {
     fireEvent.keyDown(window, { key: "Delete" });
     expect((onChange.mock.calls.at(-1)![0] as PaneConfig).drawings).toEqual([]);
   });
+
+  it("toggles to the Tug-of-War view on the same data and back, keeping the chart mounted", async () => {
+    serve(payload);
+    function Host() {
+      const [p, setP] = useState<PaneConfig>(pane);
+      return <ChartPane index={0} pane={p} onChange={setP} sync={new CrosshairSync()} syncEnabled />;
+    }
+    renderWithProviders(<Host />);
+    await screen.findByText("via coinbase");
+    fireEvent.click(screen.getByRole("button", { name: "Tug-of-War" }));
+    expect(screen.getByTestId("tug-view")).toBeInTheDocument();
+    expect(calls.removed).toBe(false); // the candlestick chart stays alive underneath for an instant switch back
+    expect(screen.queryByRole("button", { name: "Replay" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Candles" }));
+    expect(screen.queryByTestId("tug-view")).toBeNull();
+    expect(screen.getByRole("button", { name: "Replay" })).toBeInTheDocument();
+  });
 });

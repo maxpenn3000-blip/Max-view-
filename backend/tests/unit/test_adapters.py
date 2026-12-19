@@ -217,3 +217,21 @@ def test_stream_errors_raise_instead_of_being_ignored():
         CoinbaseProvider().parse_ws({"type": "error", "message": "bad product"})
     with pytest.raises(ProviderError):
         KrakenProvider().parse_ws({"method": "subscribe", "success": False, "error": "x"})
+
+
+async def test_coinbase_never_requests_a_chunk_starting_in_the_future():
+    """Regression: the live tail asks up to now + one bar; a 300-bar chunk boundary falling after
+    now produced a chunk starting in the future, which Coinbase rejects with HTTP 400."""
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append(dict(req.url.params))
+        return httpx.Response(200, json=[])
+
+    p = CoinbaseProvider(transport=httpx.MockTransport(handler))
+    now = datetime.now(UTC)
+    start = now - timedelta(minutes=15 * 300) + timedelta(minutes=5)  # boundary lands at now+5m
+    await p.get_candles("BTC-USD", Timeframe.M15, start, now + timedelta(minutes=15))
+    assert len(calls) == 1
+    assert all(datetime.fromisoformat(c["start"].replace("Z", "+00:00")) < now for c in calls)
+    await p.aclose()

@@ -20,6 +20,7 @@ import type {
 import { DEFAULT_ANALYSIS, TIMEFRAMES } from "../api/types";
 import { FeedBadge } from "../components/FeedBadge";
 import { useQuote } from "../realtime/useQuote";
+import { TugOfWar } from "../tug/TugOfWar";
 import { AnalysisPanel } from "./AnalysisPanel";
 import { barAt, type Bar, DOWN, fmtPrice, refetchMs, tfSeconds, toBars, UP } from "./data";
 import {
@@ -464,6 +465,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
   const prov = data?.provenance;
   const replayBar = replay?.phase === "run" ? replay.bars[replay.idx] : null;
   const canAnalyse = data?.kind === "candles";
+  const tug = pane.view === "tug" && !replay;
 
   return (
     <section className="pane" data-pane={index} data-symbol={symbol} data-timeframe={timeframe}>
@@ -486,6 +488,13 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
           </span>
         )}
         <div className="pane-tools">
+          <div className="view-toggle" role="group" aria-label="View">
+            <button className={`secondary sm ${!tug ? "on" : ""}`} aria-pressed={!tug}
+                    onClick={() => onChange({ ...pane, view: "candles" })}>Candles</button>
+            <button className={`secondary sm ${tug ? "on" : ""}`} aria-pressed={tug} disabled={!!replay}
+                    title={replay ? "Exit replay first: the tug-of-war view shows the live bar" : "Tug-of-War view: same data, live bar as a contest"}
+                    onClick={() => { onChange({ ...pane, view: "tug" }); setTool(null); setDraft(null); }}>Tug-of-War</button>
+          </div>
           {canAnalyse && (
             <span className="menu-wrap">
               <button className={`secondary sm ${indMenu ? "on" : ""}`} onClick={() => setIndMenu((v) => !v)}
@@ -505,7 +514,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
           {canAnalyse && !replay && (
             <button className="secondary sm" onClick={() => setAlertForm((v) => !v)}>Alert</button>
           )}
-          {canAnalyse && (
+          {canAnalyse && !tug && (
             <button className={`secondary sm ${replay ? "on" : ""}`}
                     onClick={() => setReplay(replay ? null : { phase: "pick" })}>
               {replay ? "Exit replay" : "Replay"}
@@ -548,7 +557,11 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       )}
 
       <div className="pane-body">
-        <div className="chart-col">
+        <div className={`chart-col ${tug ? "tug-mode" : ""}`}>
+          {tug && (
+            <TugOfWar symbol={symbol} step={step} data={data} quote={quote} levels={pane.levels ?? {}}
+                      onLevels={(levels) => onChange({ ...pane, levels })} />
+          )}
           <div ref={host} className={`chart-host ${tool ? "drawing" : ""}`} />
           {canAnalyse && (
             <div className="draw-tools" role="toolbar" aria-label="Drawing tools">

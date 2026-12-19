@@ -1,5 +1,6 @@
 import type { AnalysisConf, AnalysisModule, AnalysisPayload, Detection } from "../api/types";
 import { ANALYSIS_MODULES } from "../api/types";
+import { ConfirmationView, RelatedMarkets } from "./ConfirmationView";
 import { fmtPrice } from "./data";
 import { shortKind, statusAt } from "./geometry";
 
@@ -63,6 +64,7 @@ export function AnalysisPanel({ conf, onConf, data, detections, asOf, loading, e
           </select>
         </label>
       </details>
+      {data && <RelatedMarkets symbol={data.symbol} timeframe={data.timeframe} />}
       {asOf !== null && (
         <p className="small warn">
           Replay: only detections known by the shown bar, with their status at that time. Support/resistance
@@ -109,6 +111,7 @@ export function AnalysisPanel({ conf, onConf, data, detections, asOf, loading, e
                   ))}
                   <p className="muted">Parameters: {Object.entries(d.params).map(([k, v]) => `${k}=${String(v)}`).join(", ")}</p>
                   <p className="muted">{d.disclaimer}</p>
+                  <ConfirmationView det={d} />
                 </div>
               )}
             </li>

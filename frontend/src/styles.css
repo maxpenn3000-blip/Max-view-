@@ -217,3 +217,106 @@ button.tf:hover { color: var(--text); } button.tf.on { background: #1b2635; colo
 .toast { position: relative; background: #2a2112; border: 1px solid #5a4520; padding: 10px 36px 10px 12px; border-radius: 8px; min-width: 260px; }
 .toast button { position: absolute; top: 6px; right: 6px; }
 .chart-link { font-size: 12px; }
+
+/* M5: heatmap, screener, confirmation */
+.toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.toolbar label { font-size: 13px; color: var(--muted); }
+.hm-legend { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.hm-ramp { display: inline-block; width: 220px; height: 10px; border-radius: 3px; }
+.hm-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; border: 1px solid var(--border); }
+.heatmap { position: relative; width: 100%; aspect-ratio: 16 / 9; background: var(--bg); }
+.hm-group { position: absolute; border: 1px solid var(--border); border-radius: 4px; pointer-events: none; }
+.hm-group-name { position: absolute; left: 6px; top: 2px; font-size: 11px; font-weight: 600;
+  color: var(--muted); text-transform: uppercase; letter-spacing: .5px; white-space: nowrap; overflow: hidden; max-width: 95%; }
+.hm-tile { position: absolute; padding: 2px 4px; border-radius: 3px; border: 2px solid var(--bg);
+  color: #f2f5f9; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  overflow: hidden; line-height: 1.2; }
+.hm-tile:hover, .hm-tile:focus-visible { outline: 2px solid #fff; z-index: 2; }
+.hm-tile.nodata { color: var(--muted); }
+.hm-sym { font-weight: 700; font-size: 12px; white-space: nowrap; }
+.hm-val { font-size: 12px; font-variant-numeric: tabular-nums; }
+.hm-feed { font-size: 9px; opacity: .7; text-transform: uppercase; }
+.scr-table td, .scr-table th { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scr-table th button { background: none; color: inherit; padding: 0; font-weight: inherit; }
+.num { text-align: right; } .up { color: #519ced; } .down { color: #eb6263; }
+.det-chip { display: inline-block; font-size: 11px; padding: 1px 6px; margin: 1px 2px; border-radius: 4px;
+  background: var(--panel-2); border: 1px solid var(--border); }
+.det-chip.bullish { border-color: #1f5aa6; } .det-chip.bearish { border-color: #8a3f41; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.presets button.active { background: var(--accent); color: #fff; }
+.confirm { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
+.cstate { font-weight: 700; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); }
+.cstate.agree { color: var(--up); } .cstate.disagree { color: var(--down); }
+.cstate.mixed, .cstate.insufficient_evidence, .cstate.missing_data { color: var(--warn); }
+.ev { margin: 3px 0; } .ev .counted { font-weight: 700; }
+.news-list { list-style: none; padding: 0; margin: 0; }
+.news-item { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.news-headline { font-weight: 600; font-size: 15px; color: var(--text); }
+.news-headline:hover { color: var(--accent); }
+.news-item .tag { margin-right: 4px; }
+button.linkish { background: none; color: var(--muted); padding: 0; font-size: 11px; text-decoration: underline; }
+/* Tug-of-War view */
+.chart-col.tug-mode .chart-host, .chart-col.tug-mode .draw-tools { visibility: hidden; }
+.tug { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px;
+  background: var(--bg); overflow: auto; z-index: 3; }
+.tug-top { display: flex; gap: 14px; align-items: stretch; }
+.tug-meter { flex: 1; min-width: 0; }
+.tug-meter-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12px; }
+.tug-method { font-size: 11px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tug-bull { color: var(--up); } .tug-bear { color: var(--down); }
+.tug-meter-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--panel-2); margin-top: 4px; }
+.tug-meter-buy { background: var(--up); transition: width .4s ease; }
+.tug-meter-sell { background: var(--down); transition: width .4s ease; border-left: 2px solid var(--bg); }
+.tug-meter-none { font-size: 9px; color: var(--muted); width: 100%; text-align: center; line-height: 10px; }
+.tug-clock { display: flex; flex-direction: column; align-items: flex-end; justify-content: center; min-width: 96px; }
+.tug-clock b { font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: .5px; }
+.tug-stage { position: relative; flex: 1 1 0; min-height: 0; }
+.tug-stage svg { width: 100%; height: 100%; display: block; }
+.tug-track { stroke: var(--border); stroke-width: 2; }
+.tug-open { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.tug-ghost path { fill: var(--muted); fill-opacity: .45; }
+.tug-lbl { font-size: 13px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.tug-price { font-size: 17px; font-weight: 700; fill: var(--text); font-variant-numeric: tabular-nums; }
+.tug-team { font-size: 13px; font-weight: 700; letter-spacing: .6px; }
+.tug-team.bull { fill: var(--up); } .tug-team.bear { fill: var(--down); }
+.tug-rope { stroke-linecap: round; } .tug-rope.bull { stroke: var(--up); } .tug-rope.bear { stroke: var(--down); }
+.tug-rope-glow.bull { stroke: var(--up); } .tug-rope-glow.bear { stroke: var(--down); }
+.tug-knot { fill: #f2f5f9; stroke: var(--bg); stroke-width: 3; }
+.tug-trail { stroke: #c9d3e0; stroke-width: 2; stroke-linecap: round; }
+.tug-info { display: flex; gap: 14px; flex-wrap: wrap; }
+.tug-activity { color: var(--warn); }
+.tug-levels { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.tug-rounds { display: flex; gap: 6px; overflow-x: auto; flex: 0 0 auto; padding-bottom: 2px; }
+.round-card { flex: 0 0 auto; min-width: 118px; font-size: 10.5px; background: var(--panel); border: 1px solid var(--border);
+  border-left: 3px solid var(--muted); border-radius: 6px; padding: 6px 8px; line-height: 1.35; }
+.round-card.up { border-left-color: var(--up); } .round-card.down { border-left-color: var(--down); }
+.tug .disclaimer { margin: 0; }
+.view-toggle { display: inline-flex; gap: 2px; margin-right: 6px; }
+.tug-ruler { fill: #141b25; stroke: var(--border); }
+.tug-ruler-title { font-size: 13px; font-weight: 700; fill: var(--text); letter-spacing: .5px; }
+.tug-tick { stroke: #3a4758; stroke-width: 1; }
+.tug-wick { stroke: #aab6c6; stroke-width: 2; }
+.tug-body.up { fill: var(--up); fill-opacity: .85; } .tug-body.down { fill: var(--down); fill-opacity: .85; }
+.tug-note { font-size: 13px; fill: var(--text); }
+.tug-note .muted { fill: var(--muted); }
+.tug-callout { fill: #0f1620; stroke: var(--accent); stroke-width: 1.5; }
+.tug-change { font-size: 12px; fill: var(--muted); } .tug-change.up { fill: var(--up); } .tug-change.down { fill: var(--down); }
+.tug-ground { stroke: var(--muted); stroke-width: 3; stroke-linecap: round; }
+.tug-meter-bar { position: relative; }
+.tug-meter-scale { position: absolute; inset: 0; display: flex; justify-content: space-between; pointer-events: none; padding: 0 10%; }
+.tug-meter-scale span { width: 1px; background: #0b0f1488; }
+.tug-meter-scale span:nth-child(5) { width: 2px; background: #fff; }
+.tug-legend ol { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.tug-foot { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; flex: 0 0 auto; }
+.tug-levels input { width: 92px; padding: 2px 4px; }
+.tug-open.faint { stroke-opacity: .35; }
+.tug-legend { font-size: 11px; color: var(--muted); align-self: center; max-width: 180px; }
+.tug-legend[open] { position: absolute; right: 120px; top: 34px; z-index: 5; background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 10px; max-width: 360px; }
+.tug-disclaimer { margin: 0; flex: 0 0 auto; }
+.tug-top { flex: 0 0 auto; position: relative; }
+.tug { overflow: hidden; }
+.tug-bull, .tug-bear { white-space: nowrap; }
+.tug-lbl, .tug-note, .tug-change { paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.tug-callout ~ text { stroke: #0f1620; }
+.tug-leader { stroke: var(--muted); stroke-opacity: .35; stroke-width: 1; }

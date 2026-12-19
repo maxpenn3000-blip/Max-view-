@@ -1,1 +1,1 @@
-"""News and economic-calendar aggregation (Milestone 5)."""
+"""News adapters: headlines with links, never full articles. Independent of the analysis engines."""

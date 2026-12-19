@@ -5,9 +5,12 @@ import { AppShell } from "./components/AppShell";
 import { useEventStream } from "./hooks/useEventStream";
 import { Charts } from "./pages/Charts";
 import { Dashboard } from "./pages/Dashboard";
+import { Heatmaps } from "./pages/Heatmaps";
 import { Login } from "./pages/Login";
 import { Markets } from "./pages/Markets";
+import { News } from "./pages/News";
 import { Placeholder } from "./pages/Placeholder";
+import { Screener } from "./pages/Screener";
 import { Settings } from "./pages/Settings";
 
 export function App() {
@@ -31,17 +34,9 @@ export function App() {
         <Route path="/" element={<Dashboard stream={stream} />} />
         <Route path="/markets" element={<Markets />} />
         <Route path="/charts" element={<Charts />} />
-        <Route path="/heatmaps" element={<Placeholder title="Heatmaps" milestone="Milestone 5" items={[
-          "Square-based market map across all asset classes",
-          "Sort by % change, $ change, volume, volatility, relative strength, sector, asset class",
-          "Click any square to open its chart",
-        ]} />} />
-        <Route path="/screener" element={<Placeholder title="Screener" milestone="Milestone 5" items={[
-          "Filters on stored market data and technical detections (FVG, BOS, CHoCH, order blocks…)",
-        ]} />} />
-        <Route path="/news" element={<Placeholder title="News" milestone="Milestone 5" items={[
-          "Headlines (Alpaca/Benzinga, Finnhub, official EIA/Fed/BLS feeds) and economic calendar",
-        ]} />} />
+        <Route path="/heatmaps" element={<Heatmaps />} />
+        <Route path="/screener" element={<Screener />} />
+        <Route path="/news" element={<News />} />
         <Route path="/paper" element={<Placeholder title="Paper Trading" milestone="Milestone 6" items={[
           "Market, limit and stop orders with stop-loss / take-profit, filled from real quotes",
           "Server-side risk engine with daily-loss lockout; P&L, equity curve, statistics",

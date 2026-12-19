@@ -86,6 +86,7 @@ def structure(b: Bars, swings: list[Swing], symbol: str, params: dict) -> list[D
     last_high: Swing | None = None  # most recent confirmed swing high, broken or not
     last_low: Swing | None = None
     trend: Direction | None = None
+    ob_ids: set[str] = set()  # an order block is its candle: two breaks can pick the same one
 
     for i in range(len(b)):
         c = b.close[i]
@@ -102,7 +103,8 @@ def structure(b: Bars, swings: list[Swing], symbol: str, params: dict) -> list[D
                 protective = last_low if up else last_high
                 out.append(_break(b, i, lvl, kind, direction, protective, trend, symbol, params))
                 ob = _order_block(b, i, lvl, direction, protective, symbol, kind, params)
-                if ob:
+                if ob and ob.id not in ob_ids:
+                    ob_ids.add(ob.id)
                     out.append(ob)
                 trend = direction
             elif wick and not lvl.swept:

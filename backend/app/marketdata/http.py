@@ -34,6 +34,20 @@ class ProviderHTTP:
                                          timeout=timeout, transport=transport)
 
     async def get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        r = await self._get(path, params)
+        try:
+            return r.json()
+        except ValueError as exc:
+            raise ProviderError(self.provider, "invalid JSON") from exc
+
+    async def get_text(self, path: str, params: dict[str, Any] | None = None,
+                       max_bytes: int = 5_000_000) -> str:
+        r = await self._get(path, params)
+        if len(r.content) > max_bytes:
+            raise ProviderError(self.provider, f"response larger than {max_bytes} bytes")
+        return r.text
+
+    async def _get(self, path: str, params: dict[str, Any] | None) -> httpx.Response:
         delays = backoff_delays(base=self.base_delay, cap=8.0)
         for attempt in range(1, self.max_attempts + 1):
             await self.limiter.acquire()
@@ -56,10 +70,7 @@ class ProviderHTTP:
             if r.status_code >= 400:
                 # Never echo the response body: some providers reflect credentials.
                 raise ProviderError(self.provider, f"HTTP {r.status_code}", status=r.status_code)
-            try:
-                return r.json()
-            except ValueError as exc:
-                raise ProviderError(self.provider, "invalid JSON") from exc
+            return r
         raise ProviderError(self.provider, "retries exhausted")
 
     async def aclose(self) -> None:

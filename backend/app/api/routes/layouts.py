@@ -65,6 +65,15 @@ class AnalysisConf(BaseModel):
     max_per_kind: int = Field(default=3, ge=0, le=100)  # chart shows the latest N per kind; 0 = all
 
 
+class TradeLevels(BaseModel):
+    """Manual Entry / Stop-loss / Take-profit levels on the Tug-of-War track (display only)."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    entry: float | None = Field(None, gt=0)
+    stop: float | None = Field(None, gt=0)
+    target: float | None = Field(None, gt=0)
+
+
 class PaneConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     symbol: str = Field(min_length=1, max_length=32)
@@ -72,6 +81,8 @@ class PaneConfig(BaseModel):
     indicators: list[IndicatorConf] = Field(default_factory=list, max_length=12)
     drawings: list[Drawing] = Field(default_factory=list, max_length=500)
     analysis: AnalysisConf = Field(default_factory=AnalysisConf)
+    view: Literal["candles", "tug"] = "candles"
+    levels: TradeLevels = Field(default_factory=TradeLevels)
 
 
 class LayoutConfig(BaseModel):

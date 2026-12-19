@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, Response
 from redis.asyncio import Redis
 
 from app import __version__
-from app.api.routes import alerts, analysis, auth, candles, layouts, market, system, ws
+from app.api.routes import alerts, analysis, auth, candles, intel, layouts, market, news, system, ws
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.marketdata.base import MarketDataProvider
@@ -63,7 +63,7 @@ def create_app(settings: Settings | None = None, *,
         return response
 
     for r in (system.router, auth.router, market.router, candles.router, analysis.router,
-              alerts.router,
+              intel.router, news.router, alerts.router,
               layouts.router, ws.router):
         app.include_router(r)
     return app
