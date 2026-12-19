@@ -161,3 +161,34 @@ class Alert(Base):
     trigger_feed_class: Mapped[str | None] = mapped_column(String(12))
 
     instrument: Mapped[Instrument] = relationship(lazy="joined")
+
+
+class DetectionRow(Base):
+    """Audit record of a TA detection. Upserted on every analysis run; ``first_seen_at`` is
+    when the platform first reported it, ``status_changed_at`` when its status last moved."""
+
+    __tablename__ = "detections"
+
+    id: Mapped[str] = mapped_column(String(200), primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    timeframe: Mapped[str] = mapped_column(String(4))
+    kind: Mapped[str] = mapped_column(String(32))
+    direction: Mapped[str] = mapped_column(String(8))
+    formed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(12))
+    levels: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    invalidation: Mapped[str] = mapped_column(Text)
+    invalidation_level: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    explanation: Mapped[str] = mapped_column(Text)
+    params: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    history: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
+    engine_version: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(32))
+    feed_class: Mapped[str] = mapped_column(String(12))
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                    server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                   server_default=func.now())
+    status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+                                                        server_default=func.now())

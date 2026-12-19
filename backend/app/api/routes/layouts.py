@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -14,18 +15,63 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_db, require_owner
 from app.domain import Timeframe
 from app.persistence.models import AuditLog, ChartLayout, Instrument
+from app.ta.engine import DEFAULT_MODULES, MODULES
 
 router = APIRouter(prefix="/api/layouts", tags=["layouts"], dependencies=[Depends(require_owner)])
 
 GRID_PANES = {"1x1": 1, "1x2": 2, "2x1": 2, "2x2": 4, "1x3": 3, "3x1": 3}
 
 
+COLOR = r"^#[0-9a-fA-F]{6}$"
+DRAWING_POINTS = {"trendline": 2, "ray": 2, "hline": 1, "rect": 2, "fib": 2, "measure": 2}
+
+
+class IndicatorConf(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["sma", "ema", "rsi", "macd", "atr", "rvol"]
+    period: int | None = Field(default=None, ge=1, le=500)
+    color: str | None = Field(default=None, pattern=COLOR)
+
+
+class DrawingPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    t: int = Field(ge=0)  # bar time, unix seconds (may lie beyond the last bar)
+    p: Decimal  # price
+
+
+class Drawing(BaseModel):
+    """A user drawing anchored in time/price, never in pixels, so it survives zoom and reload."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    type: Literal["trendline", "ray", "hline", "rect", "fib", "measure"]
+    points: list[DrawingPoint]
+    color: str | None = Field(default=None, pattern=COLOR)
+    text: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _points(self) -> Drawing:
+        if len(self.points) != DRAWING_POINTS[self.type]:
+            raise ValueError(f"{self.type} needs {DRAWING_POINTS[self.type]} point(s)")
+        return self
+
+
+class AnalysisConf(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = True
+    modules: list[Literal[MODULES]] = Field(  # type: ignore[valid-type]
+        default_factory=lambda: list(DEFAULT_MODULES), max_length=len(MODULES))
+    show_invalidated: bool = False
+    max_per_kind: int = Field(default=3, ge=0, le=100)  # chart shows the latest N per kind; 0 = all
+
+
 class PaneConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     symbol: str = Field(min_length=1, max_length=32)
     timeframe: Timeframe
-    indicators: list[dict[str, Any]] = Field(default_factory=list, max_length=20)
-    drawings: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+    indicators: list[IndicatorConf] = Field(default_factory=list, max_length=12)
+    drawings: list[Drawing] = Field(default_factory=list, max_length=500)
+    analysis: AnalysisConf = Field(default_factory=AnalysisConf)
 
 
 class LayoutConfig(BaseModel):

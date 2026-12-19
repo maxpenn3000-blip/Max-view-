@@ -14,12 +14,21 @@ import {
 } from "lightweight-charts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
-import type { ChartPayload, PaneConfig, PriceAlert, Timeframe } from "../api/types";
-import { TIMEFRAMES } from "../api/types";
+import type {
+  AnalysisConf, AnalysisPayload, ChartPayload, Drawing, DrawingPoint, DrawingType, PaneConfig, PriceAlert, Timeframe,
+} from "../api/types";
+import { DEFAULT_ANALYSIS, TIMEFRAMES } from "../api/types";
 import { FeedBadge } from "../components/FeedBadge";
 import { useQuote } from "../realtime/useQuote";
-import { barAt, type Bar, DOWN, fmtPrice, refetchMs, toBars, UP } from "./data";
+import { AnalysisPanel } from "./AnalysisPanel";
+import { barAt, type Bar, DOWN, fmtPrice, refetchMs, tfSeconds, toBars, UP } from "./data";
+import {
+  detectionShapes, DRAWING_POINTS, latestPerKind, drawingShapes, logicalToTime, type Shape, timeToLogical, visibleDetections,
+} from "./geometry";
+import { IndicatorMenu } from "./IndicatorMenu";
+import { indicatorColor, indicatorKey, indicatorLabel, indicatorParam, isOverlay } from "./indicators";
 import { PaneSymbolPicker } from "./PaneSymbolPicker";
+import { ShapesPrimitive } from "./primitive";
 import type { CrosshairSync } from "./sync";
 
 interface Props {
@@ -33,21 +42,44 @@ interface Props {
 type Replay = { phase: "pick" } | { phase: "run"; idx: number; playing: boolean; speed: number; bars: Bar[] };
 
 const ts = (t: number) => t as UTCTimestamp;
+const PREFERRED: Timeframe[] = ["15m", "30m", "4h"];
+const TOOLS: { type: DrawingType; glyph: string; label: string }[] = [
+  { type: "trendline", glyph: "╱", label: "Trend line" },
+  { type: "ray", glyph: "↗", label: "Ray" },
+  { type: "hline", glyph: "─", label: "Horizontal line" },
+  { type: "rect", glyph: "▭", label: "Rectangle" },
+  { type: "fib", glyph: "F", label: "Fibonacci retracement" },
+  { type: "measure", glyph: "⇕", label: "Measure" },
+];
+let drawingSeq = 0;
+const newId = () => `d${Date.now().toString(36)}${(drawingSeq++).toString(36)}`;
 
 export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
   const { symbol, timeframe } = pane;
+  const step = tfSeconds(timeframe);
+  const aconf: AnalysisConf = pane.analysis ?? DEFAULT_ANALYSIS;
   const qc = useQueryClient();
   const [replay, setReplay] = useState<Replay | null>(null);
   const [alertForm, setAlertForm] = useState(false);
+  const [panel, setPanel] = useState(false);
+  const [indMenu, setIndMenu] = useState(false);
+  const [tool, setTool] = useState<DrawingType | null>(null);
+  const [draft, setDraft] = useState<DrawingPoint | null>(null);
+  const [hover, setHover] = useState<DrawingPoint | null>(null);
+  const [selDrawing, setSelDrawing] = useState<string | null>(null);
+  const [selDet, setSelDet] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const main = useRef<ISeriesApi<SeriesType> | null>(null);
   const vol = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const prim = useRef(new ShapesPrimitive());
+  const indSeries = useRef<Map<string, ISeriesApi<SeriesType>[]>>(new Map());
   const shownBars = useRef<{ time: number; value: number }[]>([]);
   const alertLines = useRef<IPriceLine[]>([]);
   const liveLine = useRef<IPriceLine | null>(null);
-  const replayRef = useRef(replay);
-  replayRef.current = replay;
+  // Latest values for chart event handlers, which are subscribed once.
+  const live = useRef({ replay, tool, draft, pane, onChange, times: [] as number[], step });
+  live.current = { replay, tool, draft, pane, onChange, times: live.current.times, step };
 
   const q = useQuery({
     queryKey: ["candles", symbol, timeframe],
@@ -64,6 +96,21 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
   });
   const myAlerts = useMemo(
     () => (alerts.data ?? []).filter((a) => a.symbol === symbol), [alerts.data, symbol]);
+
+  // Analysis (detections + indicators) is computed server-side on closed bars only.
+  const modules = aconf.enabled ? aconf.modules.join(",") : "";
+  const indParam = indicatorParam(pane.indicators);
+  const wantAnalysis = data?.kind === "candles" && (modules !== "" || indParam !== "");
+  const an = useQuery({
+    queryKey: ["analysis", symbol, timeframe, modules, indParam],
+    queryFn: () => api<AnalysisPayload>(
+      `/api/analysis?symbol=${encodeURIComponent(symbol)}&tf=${timeframe}&limit=500`
+      + `&modules=${encodeURIComponent(modules)}&indicators=${encodeURIComponent(indParam)}`),
+    enabled: wantAnalysis,
+    refetchInterval: replay ? false : 60_000,
+    retry: false,
+  });
+  const analysis = wantAnalysis ? an.data : undefined;
 
   // ---------------------------------------------------------------- chart lifecycle
   useEffect(() => {
@@ -82,6 +129,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       chart.current = null;
       main.current = null;
       vol.current = null;
+      indSeries.current = new Map();
       alertLines.current = [];
       liveLine.current = null;
     };
@@ -97,11 +145,14 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       : c.addSeries(CandlestickSeries, {
         upColor: UP, downColor: DOWN, borderVisible: false, wickUpColor: UP, wickDownColor: DOWN,
       });
+    const p = prim.current;
+    s.attachPrimitive(p);
     main.current = s;
     return () => {
       // On unmount the chart itself is already gone (its effect cleans up first):
       // touching it then throws and would take the whole app down.
       if (chart.current === c) {
+        s.detachPrimitive(p);
         c.removeSeries(s);
         if (vol.current) c.removeSeries(vol.current);
       }
@@ -114,6 +165,10 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
 
   // ---------------------------------------------------------------- data -> series
   const full = useMemo(() => (data?.kind === "candles" ? toBars(data.candles) : null), [data]);
+  const shown = useMemo(() => {
+    if (!full) return null;
+    return replay?.phase === "run" ? replay.bars.slice(0, replay.idx + 1) : full.bars;
+  }, [full, replay]);
   useEffect(() => {
     const c = chart.current;
     const s = main.current;
@@ -122,12 +177,13 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       const pts = data.points.map((p) => ({ time: ts(p.t), value: Number(p.v) }));
       (s as ISeriesApi<"Line">).setData(pts);
       shownBars.current = pts.map((p) => ({ time: p.time, value: p.value }));
+      live.current.times = pts.map((p) => p.time);
       return;
     }
-    if (!full) return;
-    const bars = replay?.phase === "run" ? replay.bars.slice(0, replay.idx + 1) : full.bars;
-    (s as ISeriesApi<"Candlestick">).setData(bars.map((b) => ({ ...b, time: ts(b.time) })));
-    shownBars.current = bars.map((b) => ({ time: b.time, value: b.close }));
+    if (!full || !shown) return;
+    (s as ISeriesApi<"Candlestick">).setData(shown.map((b) => ({ ...b, time: ts(b.time) })));
+    shownBars.current = shown.map((b) => ({ time: b.time, value: b.close }));
+    live.current.times = shown.map((b) => b.time);
     if (full.volume) {
       if (!vol.current) {
         vol.current = c.addSeries(HistogramSeries, {
@@ -135,13 +191,103 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
         });
         vol.current.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
       }
-      const n = bars.length;
-      vol.current.setData(full.volume.slice(0, n).map((v) => ({ ...v, time: ts(v.time) })));
+      vol.current.setData(full.volume.slice(0, shown.length).map((v) => ({ ...v, time: ts(v.time) })));
     } else if (vol.current) {
       c.removeSeries(vol.current);
       vol.current = null;
     }
-  }, [data, full, replay]);
+  }, [data, full, shown, kind]);
+
+  // Close time of the last shown bar during replay: nothing after it may be displayed.
+  const asOf = replay?.phase === "run" ? replay.bars[replay.idx]!.time + step : null;
+
+  // ---------------------------------------------------------------- overlays
+  const dets = useMemo(() => (aconf.enabled && analysis?.kind === "analysis"
+    ? visibleDetections(analysis.detections, { asOf, showInvalidated: aconf.show_invalidated })
+    : []), [analysis, aconf.enabled, aconf.show_invalidated, asOf]);
+
+  useEffect(() => {
+    if (!shown) return;
+    const shapes: Shape[] = [];
+    // Selected detection last so it paints on top.
+    const onChart = latestPerKind(dets, aconf.max_per_kind ?? 3, selDet);
+    for (const d of onChart) if (d.id !== selDet) shapes.push(...detectionShapes(d, step, asOf));
+    const sel = dets.find((d) => d.id === selDet);
+    if (sel) shapes.push(...detectionShapes(sel, step, asOf, true));
+    for (const dr of pane.drawings) shapes.push(...drawingShapes(dr, step, dr.id === selDrawing));
+    if (tool && draft && hover) {
+      shapes.push(...drawingShapes({ id: "__draft", type: tool, points: [draft, hover] }, step));
+    }
+    prim.current.setShapes(shapes, shown.map((b) => b.time), step);
+  }, [dets, aconf.max_per_kind, selDet, pane.drawings, selDrawing, tool, draft, hover, shown, step, asOf, kind]);
+
+  // Indicator series: overlays on the price pane, oscillators in their own panes.
+  const indStructure = pane.indicators.map((c, i) => `${indicatorKey(c)}|${indicatorColor(c, i)}`).join(";");
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || kind !== "candles") return;
+    const made = new Map<string, ISeriesApi<SeriesType>[]>();
+    let paneIdx = 0;
+    pane.indicators.forEach((conf, i) => {
+      const key = indicatorKey(conf);
+      if (made.has(key)) return;
+      const color = indicatorColor(conf, i);
+      const opts = { color, lineWidth: 1 as const, priceLineVisible: false, lastValueVisible: true, title: indicatorLabel(conf) };
+      if (isOverlay(conf)) {
+        made.set(key, [c.addSeries(LineSeries, opts, 0)]);
+        return;
+      }
+      paneIdx += 1;
+      const list: ISeriesApi<SeriesType>[] = [];
+      if (conf.type === "macd") {
+        list.push(c.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false, title: "hist" }, paneIdx));
+        list.push(c.addSeries(LineSeries, { ...opts, title: "MACD" }, paneIdx));
+        list.push(c.addSeries(LineSeries, { ...opts, color: "#ef8a3b", title: "signal" }, paneIdx));
+      } else if (conf.type === "rvol") {
+        const s = c.addSeries(HistogramSeries, { color, priceLineVisible: false, title: indicatorLabel(conf) }, paneIdx);
+        s.createPriceLine({ price: 1, color: "#56657a", lineStyle: LineStyle.Dotted, lineWidth: 1, axisLabelVisible: false, title: "" });
+        list.push(s);
+      } else {
+        const s = c.addSeries(LineSeries, opts, paneIdx);
+        if (conf.type === "rsi") {
+          for (const lvl of [70, 30]) {
+            s.createPriceLine({ price: lvl, color: "#56657a", lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "" });
+          }
+        }
+        list.push(s);
+      }
+      made.set(key, list);
+    });
+    // Size sub-panes once they all exist, so earlier ones are not squeezed by later ones.
+    const panes = c.panes();
+    for (let i = 1; i <= paneIdx; i++) panes[i]?.setHeight(110);
+    indSeries.current = made;
+    return () => {
+      if (chart.current !== c) return;
+      for (const list of made.values()) for (const s of list) c.removeSeries(s);
+      for (let i = c.panes().length - 1; i > 0; i--) c.removePane(i);
+      indSeries.current = new Map();
+    };
+  }, [indStructure, kind, symbol]);
+
+  useEffect(() => {
+    const ind = analysis?.kind === "analysis" ? analysis.indicators : {};
+    const last = asOf === null ? Infinity : asOf - step; // bar open time of the shown bar
+    const pts = (arr: { t: number; v: number }[] | undefined) =>
+      (arr ?? []).filter((p) => p.t <= last).map((p) => ({ time: ts(p.t), value: p.v }));
+    for (const [key, list] of indSeries.current) {
+      const comps = ind[key];
+      if (key === "macd") {
+        const [hist, line, sig] = list;
+        (hist as ISeriesApi<"Histogram"> | undefined)?.setData(pts(comps?.histogram).map((p) => ({
+          ...p, color: p.value >= 0 ? `${UP}99` : `${DOWN}99` })));
+        line?.setData(pts(comps?.macd));
+        sig?.setData(pts(comps?.signal));
+      } else {
+        list[0]?.setData(pts(comps?.value));
+      }
+    }
+  }, [analysis, indStructure, asOf, step, kind]);
 
   // Alert levels and the live price as horizontal lines (hidden during replay).
   useEffect(() => {
@@ -169,20 +315,73 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
     }
   }, [livePrice, replay, quote?.source, data?.source, kind]);
 
-  // ---------------------------------------------------------------- crosshair sync + clicks
+  // ---------------------------------------------------------------- pointer: sync, replay pick, drawing, selection
   useEffect(() => {
     const c = chart.current;
     if (!c) return;
+    const toPoint = (pt: { x: number; y: number } | undefined): DrawingPoint | null => {
+      const s = main.current;
+      if (!pt || !s) return null;
+      const price = s.coordinateToPrice(pt.y);
+      const logical = c.timeScale().coordinateToLogical(pt.x);
+      if (price === null || logical === null) return null;
+      const t = logicalToTime(live.current.times, logical, live.current.step);
+      return t === null ? null : { t, p: String(Number(price.toPrecision(10))) };
+    };
     const move = (p: MouseEventParams) => {
+      if (live.current.tool && live.current.draft) setHover(toPoint(p.point));
       if (!p.sourceEvent) return; // ignore moves we caused programmatically
       sync.publish(index, p.time === undefined ? null : Number(p.time));
     };
+    // Replay start uses the library's click (single clicks only).
     const click = (p: MouseEventParams) => {
-      const r = replayRef.current;
+      const { replay: r } = live.current;
       if (r?.phase !== "pick" || p.time === undefined || !full) return;
       const idx = barAt(full.bars, Number(p.time));
       if (idx >= 0) setReplay({ phase: "run", idx, playing: false, speed: 2, bars: full.bars });
     };
+    // Drawing and selection use native clicks: the library swallows a second click that
+    // comes within 500 ms of the first (it is neither a click nor a double click then),
+    // which is exactly how the end point of a line is placed.
+    const el = host.current;
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: MouseEvent) => { down = { x: e.clientX, y: e.clientY }; };
+    const onDomClick = (e: MouseEvent) => {
+      if (!el || live.current.replay?.phase === "pick") return;
+      if (down && Math.abs(e.clientX - down.x) + Math.abs(e.clientY - down.y) > 5) return; // a pan, not a click
+      const rect = el.getBoundingClientRect();
+      const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      if (pt.x > c.timeScale().width() || pt.y > (c.panes()[0]?.getHeight() ?? Infinity)) return; // price pane only
+      const { tool: tl, draft: df, pane: pn, onChange: change } = live.current;
+      if (tl) {
+        const at = toPoint(pt);
+        if (!at) return;
+        if (DRAWING_POINTS[tl] === 1 || df) {
+          const dr: Drawing = { id: newId(), type: tl, points: df ? [df, at] : [at] };
+          change({ ...pn, drawings: [...pn.drawings, dr] });
+          setDraft(null);
+          setHover(null);
+          setTool(null);
+          setSelDrawing(dr.id);
+        } else {
+          setDraft(at);
+          setHover(at);
+        }
+        return;
+      }
+      const id = prim.current.pick(pt.x, pt.y);
+      if (id && pn.drawings.some((d) => d.id === id)) {
+        setSelDrawing(id);
+      } else if (id) {
+        setSelDrawing(null);
+        setSelDet(id);
+        setPanel(true);
+      } else {
+        setSelDrawing(null);
+      }
+    };
+    el?.addEventListener("mousedown", onDown);
+    el?.addEventListener("click", onDomClick);
     c.subscribeCrosshairMove(move);
     c.subscribeClick(click);
     const off = sync.subscribe((from, time) => {
@@ -195,9 +394,36 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
     return () => {
       c.unsubscribeCrosshairMove(move);
       c.unsubscribeClick(click);
+      el?.removeEventListener("mousedown", onDown);
+      el?.removeEventListener("click", onDomClick);
       off();
     };
   }, [sync, index, syncEnabled, full]);
+
+  const deleteDrawing = (id: string) => {
+    onChange({ ...pane, drawings: pane.drawings.filter((d) => d.id !== id) });
+    setSelDrawing(null);
+  };
+
+  // Keyboard: Delete removes the selected drawing, Escape cancels the current tool.
+  useEffect(() => {
+    if (!selDrawing && !tool) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName)) return;
+      if (e.key === "Escape") {
+        setTool(null);
+        setDraft(null);
+        setHover(null);
+        setSelDrawing(null);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selDrawing) {
+        e.preventDefault();
+        deleteDrawing(selDrawing);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   // ---------------------------------------------------------------- replay clock
   useEffect(() => {
@@ -212,12 +438,32 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
     return () => clearInterval(t);
   }, [replay?.phase, replay?.phase === "run" && replay.playing, replay?.phase === "run" && replay.speed]);
 
-  // A new symbol or timeframe ends replay.
-  useEffect(() => setReplay(null), [symbol, timeframe]);
+  // A new symbol or timeframe ends replay and any drawing in progress.
+  useEffect(() => {
+    setReplay(null);
+    setSelDet(null);
+    setDraft(null);
+    setTool(null);
+  }, [symbol, timeframe]);
+
+  const selectDetection = (id: string | null) => {
+    setSelDet(id);
+    const d = dets.find((x) => x.id === id);
+    const c = chart.current;
+    if (!d || !c || !shown) return;
+    const times = shown.map((b) => b.time);
+    const l0 = timeToLogical(times, Date.parse(d.bar_range[0]) / 1000, step);
+    const l1 = timeToLogical(times, Date.parse(d.bar_range[1]) / 1000, step);
+    if (l0 === null || l1 === null) return;
+    const span = Math.max(60, l1 - l0 + 40);
+    const mid = (l0 + l1) / 2;
+    c.timeScale().setVisibleLogicalRange({ from: mid - span / 2, to: Math.min(times.length + 5, mid + span / 2) });
+  };
 
   const err = q.error instanceof ApiError ? q.error : null;
   const prov = data?.provenance;
   const replayBar = replay?.phase === "run" ? replay.bars[replay.idx] : null;
+  const canAnalyse = data?.kind === "candles";
 
   return (
     <section className="pane" data-pane={index} data-symbol={symbol} data-timeframe={timeframe}>
@@ -225,8 +471,9 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
         <PaneSymbolPicker symbol={symbol} onPick={(s) => onChange({ ...pane, symbol: s, drawings: [] })} />
         <div className="tf-row" role="group" aria-label="Timeframe">
           {TIMEFRAMES.map((tf) => (
-            <button key={tf} className={`tf ${tf === timeframe ? "on" : ""}`}
+            <button key={tf} className={`tf ${tf === timeframe ? "on" : ""} ${PREFERRED.includes(tf) ? "pref" : ""}`}
                     aria-pressed={tf === timeframe}
+                    title={PREFERRED.includes(tf) ? "Preferred analysis timeframe" : undefined}
                     onClick={() => onChange({ ...pane, timeframe: tf as Timeframe })}>{tf}</button>
           ))}
         </div>
@@ -239,10 +486,26 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
           </span>
         )}
         <div className="pane-tools">
-          {data?.kind === "candles" && !replay && (
+          {canAnalyse && (
+            <span className="menu-wrap">
+              <button className={`secondary sm ${indMenu ? "on" : ""}`} onClick={() => setIndMenu((v) => !v)}
+                      aria-expanded={indMenu}>Indicators{pane.indicators.length ? ` (${pane.indicators.length})` : ""}</button>
+              {indMenu && (
+                <IndicatorMenu list={pane.indicators} onChange={(list) => onChange({ ...pane, indicators: list })}
+                               onClose={() => setIndMenu(false)} />
+              )}
+            </span>
+          )}
+          {canAnalyse && (
+            <button className={`secondary sm ${panel ? "on" : ""}`} onClick={() => setPanel((v) => !v)}
+                    aria-pressed={panel}>
+              Analysis{aconf.enabled && analysis?.kind === "analysis" ? ` (${dets.length})` : ""}
+            </button>
+          )}
+          {canAnalyse && !replay && (
             <button className="secondary sm" onClick={() => setAlertForm((v) => !v)}>Alert</button>
           )}
-          {data?.kind === "candles" && (
+          {canAnalyse && (
             <button className={`secondary sm ${replay ? "on" : ""}`}
                     onClick={() => setReplay(replay ? null : { phase: "pick" })}>
               {replay ? "Exit replay" : "Replay"}
@@ -285,28 +548,57 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       )}
 
       <div className="pane-body">
-        <div ref={host} className="chart-host" />
-        {q.isLoading && <div className="pane-overlay">Loading {symbol} {timeframe}…</div>}
-        {err && (
-          <div className="pane-overlay error" role="alert">
-            <p>No data: {err.status === 502 ? "every source for this instrument failed." : err.message}</p>
-            <p className="muted small">Nothing is drawn rather than a guess. Retrying automatically.</p>
-          </div>
-        )}
-        {data?.kind === "unavailable" && (
-          <div className="pane-overlay" role="status">
-            <p>{data.reason}</p>
-            {data.mapped_sources && data.mapped_sources.length > 0 && (
-              <p className="muted small">Mapped sources (not active yet): {data.mapped_sources.join(", ")}</p>
-            )}
-            {data.proxies && data.proxies.length > 0 && (
-              <p>Related instruments with data:{" "}
-                {data.proxies.map((p) => (
-                  <button key={p} className="secondary sm" onClick={() => onChange({ ...pane, symbol: p })}>{p}</button>
-                ))}
-              </p>
-            )}
-          </div>
+        <div className="chart-col">
+          <div ref={host} className={`chart-host ${tool ? "drawing" : ""}`} />
+          {canAnalyse && (
+            <div className="draw-tools" role="toolbar" aria-label="Drawing tools">
+              {TOOLS.map((t) => (
+                <button key={t.type} className={`tool ${tool === t.type ? "on" : ""}`} title={t.label}
+                        aria-label={t.label} aria-pressed={tool === t.type}
+                        onClick={() => { setTool(tool === t.type ? null : t.type); setDraft(null); setHover(null); }}>
+                  {t.glyph}
+                </button>
+              ))}
+              <button className="tool" title="Delete selected drawing (Del)" aria-label="Delete selected drawing"
+                      disabled={!selDrawing} onClick={() => selDrawing && deleteDrawing(selDrawing)}>⌫</button>
+              <button className="tool" title="Remove all drawings" aria-label="Remove all drawings"
+                      disabled={pane.drawings.length === 0}
+                      onClick={() => { onChange({ ...pane, drawings: [] }); setSelDrawing(null); }}>✕</button>
+            </div>
+          )}
+          {tool && (
+            <div className="draw-hint small" role="status">
+              {TOOLS.find((t) => t.type === tool)!.label}: {DRAWING_POINTS[tool] === 1 || draft ? "click to place" : "click the first point"} · Esc cancels
+            </div>
+          )}
+          {q.isLoading && <div className="pane-overlay">Loading {symbol} {timeframe}…</div>}
+          {err && (
+            <div className="pane-overlay error" role="alert">
+              <p>No data: {err.status === 502 ? "every source for this instrument failed." : err.message}</p>
+              <p className="muted small">Nothing is drawn rather than a guess. Retrying automatically.</p>
+            </div>
+          )}
+          {data?.kind === "unavailable" && (
+            <div className="pane-overlay" role="status">
+              <p>{data.reason}</p>
+              {data.mapped_sources && data.mapped_sources.length > 0 && (
+                <p className="muted small">Mapped sources (not active yet): {data.mapped_sources.join(", ")}</p>
+              )}
+              {data.proxies && data.proxies.length > 0 && (
+                <p>Related instruments with data:{" "}
+                  {data.proxies.map((p) => (
+                    <button key={p} className="secondary sm" onClick={() => onChange({ ...pane, symbol: p })}>{p}</button>
+                  ))}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {panel && canAnalyse && (
+          <AnalysisPanel conf={aconf} onConf={(a) => onChange({ ...pane, analysis: a })} data={analysis}
+                         detections={dets} asOf={asOf} loading={an.isFetching && !analysis}
+                         error={an.error ? (an.error as Error).message : null}
+                         selected={selDet} onSelect={selectDetection} onClose={() => setPanel(false)} />
         )}
       </div>
 
@@ -320,6 +612,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
             </span>
           )}
           {data.notes?.filter((n) => !n.includes("built from")).map((n) => <span key={n} className="muted">{n}</span>)}
+          {aconf.enabled && canAnalyse && <span className="muted">overlays: pattern detection, not signals</span>}
           <span className="muted">times UTC</span>
         </footer>
       )}

@@ -217,6 +217,110 @@ await page.mouse.move(b0.x + b0.width * 0.6, b0.y + b0.height * 0.4);
 await page.waitForTimeout(300);
 await page.screenshot({ path: `${OUT}/m3-06-crosshair-sync.png` });
 
+// ------------------------------------------------------------------ Milestone 4: analysis + drawing
+await page.getByRole("button", { name: "1x1" }).click();
+await pane(0).and(page.locator('[data-symbol="BTC/USD"][data-timeframe="15m"]')).waitFor();
+await pane(0).getByText("via coinbase").waitFor({ timeout: 30000 });
+const analysisResp = (tf) => page.waitForResponse(
+  (r) => r.url().includes("/api/analysis") && r.url().includes(`tf=${tf}`) && r.status() === 200, { timeout: 60000 });
+await pane(0).getByRole("button", { name: /^Indicators/ }).click();
+for (const [type, period] of [["ema", "50"], ["rsi", null], ["macd", null]]) {
+  await pane(0).getByLabel("Indicator type").selectOption(type);
+  if (period) await pane(0).getByLabel("Period").fill(period);
+  const wait = analysisResp("15m");
+  await pane(0).getByRole("button", { name: "Add" }).click();
+  if (type === "macd") var last15 = await (await wait).json();
+  else await wait;
+}
+await pane(0).getByRole("button", { name: "Done" }).click();
+check("indicators computed server-side from closed bars (EMA 50, RSI 14, MACD)",
+      ["ema:50", "rsi:14", "macd"].every((k) => k in last15.indicators)
+      && last15.indicators["ema:50"].value.length > 300 && last15.bars_used >= 450,
+      `${Object.keys(last15.indicators).join(",")} on ${last15.bars_used} bars`);
+const REQUIRED = ["symbol", "timeframe", "detected_at", "levels", "direction", "status", "invalidation", "explanation"];
+const complete = last15.detections.length > 0 && last15.detections.every((d) =>
+  REQUIRED.every((k) => d[k] !== undefined && d[k] !== null && d[k] !== "")
+  && ["bullish", "bearish", "neutral"].includes(d.direction) && d.disclaimer === last15.disclaimer);
+const kinds = [...new Set(last15.detections.map((d) => d.kind))];
+check("BTC/USD 15m detections on real bars carry symbol, timeframe, time, levels, direction, status, invalidation",
+      complete, `${last15.detections.length} detections; kinds: ${kinds.join(", ")}`);
+const lastClosed = Date.parse(last15.last_closed_bar) / 1000 + 900;
+check("no detection uses the forming bar",
+      last15.detections.every((d) => Date.parse(d.detected_at) / 1000 <= lastClosed), last15.last_closed_bar);
+await pane(0).getByRole("button", { name: /^Analysis/ }).click();
+await pane(0).locator(".det-row").first().waitFor({ timeout: 30000 });
+check("analysis panel states it is pattern detection, not a trading signal",
+      /not a trading signal/.test((await pane(0).getByRole("note").textContent()) ?? ""));
+await pane(0).locator(".det-row").first().click();
+const body = (await pane(0).locator(".det-body").textContent()) ?? "";
+check("a detection explains itself and names its invalidation", /Invalidated if:/.test(body) && /Parameters:/.test(body),
+      body.slice(0, 120));
+await page.waitForTimeout(800);
+await page.screenshot({ path: `${OUT}/m4-01-analysis-btc-15m.png` });
+
+for (const tf of ["30m", "4h"]) {
+  const wait = analysisResp(tf);
+  await pane(0).getByRole("button", { name: tf, exact: true }).click();
+  const a = await (await wait).json();
+  await page.waitForTimeout(1200);
+  check(`analysis on preferred timeframe ${tf}`, a.kind === "analysis" && a.timeframe === tf && a.bars_used > 50,
+        `${a.detections.length} detections on ${a.bars_used} bars`);
+  if (tf === "4h") await page.screenshot({ path: `${OUT}/m4-02-analysis-btc-4h.png` });
+}
+const audit = await page.evaluate(async () => (await (await fetch("/api/detections?symbol=BTC/USD&limit=500")).json()));
+check("detections are recorded in the audit trail with first-seen times",
+      audit.detections.length > 0 && audit.detections.every((d) => d.first_seen_at && d.engine_version),
+      `${audit.detections.length} rows`);
+
+// Drawing tools: anchored to bar time/price, saved with the layout.
+await pane(0).getByRole("button", { name: "15m", exact: true }).click();
+await pane(0).and(page.locator('[data-timeframe="15m"]')).waitFor();
+await pane(0).locator(".det-row").first().waitFor({ timeout: 30000 });
+await pane(0).getByRole("button", { name: "Close analysis" }).click();
+await page.waitForTimeout(800);
+const cb = await pane(0).locator(".chart-host").boundingBox();
+const at = (fx, fy) => page.mouse.click(cb.x + cb.width * fx, cb.y + cb.height * fy * 0.6);
+for (const [tool, pts] of [["Trend line", [[0.35, 0.8], [0.75, 0.3]]], ["Horizontal line", [[0.5, 0.5]]],
+                           ["Fibonacci retracement", [[0.15, 0.9], [0.45, 0.2]]], ["Measure", [[0.78, 0.7], [0.88, 0.4]]]]) {
+  await pane(0).getByRole("button", { name: tool }).click();
+  for (const [fx, fy] of pts) { await at(fx, fy); await page.waitForTimeout(150); }
+}
+await page.waitForTimeout(500);
+await page.screenshot({ path: `${OUT}/m4-03-drawings.png` });
+page.once("dialog", (d) => d.accept("E2E analysis"));
+await page.getByRole("button", { name: "Save as…" }).click();
+await page.getByRole("button", { name: "Saved" }).waitFor({ timeout: 5000 });
+const saved = await page.evaluate(async () => (await (await fetch("/api/layouts")).json()).find((l) => l.name === "E2E analysis"));
+const sp = saved?.config.panes[0];
+check("drawings, indicators and analysis settings saved with the layout",
+      sp?.drawings.length === 4 && sp.drawings.every((d) => d.points.every((x) => x.t > 0 && Number(x.p) > 0))
+      && sp.indicators.length === 3 && sp.analysis.enabled,
+      sp ? `${sp.drawings.map((d) => d.type).join(",")}; ${sp.indicators.map((i) => i.type).join(",")}` : "missing");
+await page.reload();
+await page.getByLabel("Saved layouts").selectOption({ label: "E2E analysis" });
+await pane(0).getByText("via coinbase").waitFor({ timeout: 30000 });
+check("drawings and indicators come back after reload",
+      (await pane(0).getByRole("button", { name: "Remove all drawings" }).isEnabled())
+      && /Indicators \(3\)/.test((await pane(0).getByRole("button", { name: /^Indicators/ }).textContent()) ?? ""));
+
+// Replay with analysis: only what was known at the replayed bar is shown.
+await pane(0).getByRole("button", { name: /^Analysis/ }).click();
+await pane(0).locator(".det-row").first().waitFor({ timeout: 30000 });
+const liveCount = Number(/\((\d+)\)/.exec((await pane(0).getByRole("button", { name: /^Analysis/ }).textContent()) ?? "")?.[1]);
+await pane(0).getByRole("button", { name: "Replay" }).click();
+const rb = await pane(0).locator(".chart-host").boundingBox();
+await page.mouse.click(rb.x + rb.width * 0.3, rb.y + rb.height * 0.3);
+await pane(0).getByText(/bar \d+\/\d+/).waitFor({ timeout: 5000 });
+await page.waitForTimeout(800);
+const replayCount = Number(/\((\d+)\)/.exec((await pane(0).getByRole("button", { name: /^Analysis/ }).textContent()) ?? "")?.[1]);
+const windowDep = await pane(0).locator('.det[data-kind="support_resistance"], .det[data-kind="fibonacci_retracement"]').count();
+check("replay shows only detections already known at the replayed bar (no window-dependent S/R or Fib)",
+      replayCount < liveCount && windowDep === 0
+      && (await pane(0).getByText(/Replay: only detections known/).isVisible()),
+      `${replayCount} in replay vs ${liveCount} live`);
+await page.screenshot({ path: `${OUT}/m4-04-replay-analysis.png` });
+await pane(0).getByRole("button", { name: "Exit replay" }).click();
+
 const mobile = await browser.newContext({ ...devices["iPhone 15"] });
 await mobile.addCookies(await ctx.cookies());
 const m = await mobile.newPage();

@@ -56,7 +56,7 @@ def test_status_shows_every_component_healthy(client):
             break
         time.sleep(0.3)
     assert s["api"]["ok"]
-    assert s["database"]["ok"] and s["database"]["migration"] == "0002_candle_cache_and_alerts"
+    assert s["database"]["ok"] and s["database"]["migration"] == "0003_detections"
     assert s["database"]["instruments"] == 66
     assert s["redis"]["ok"]
     assert s["worker"]["ok"] and s["worker"]["last_heartbeat_age_s"] < 5
@@ -134,6 +134,45 @@ def test_layout_validation(client):
     assert client.post("/api/layouts", json=bad_sym).status_code == 422
     bad_tf = LAYOUT | {"config": {"grid": "1x1", "panes": [{"symbol": "SPY", "timeframe": "2h"}]}}
     assert client.post("/api/layouts", json=bad_tf).status_code == 422
+
+
+DRAWN_PANE = {
+    "symbol": "BTC/USD", "timeframe": "15m",
+    "indicators": [{"type": "ema", "period": 50, "color": "#3366ff"}, {"type": "rsi"}],
+    "drawings": [
+        {"id": "d1", "type": "trendline", "points": [{"t": 1765000000, "p": "91000.5"},
+                                                     {"t": 1765090000, "p": "93000"}]},
+        {"id": "d2", "type": "hline", "points": [{"t": 1765000000, "p": "90000"}],
+         "text": "weekly low"}],
+    "analysis": {"modules": ["fvg", "structure"], "show_invalidated": True}}
+
+
+def test_layout_keeps_indicators_drawings_and_analysis_settings(client):
+    body = {"name": "Drawn", "config": {"grid": "1x1", "panes": [DRAWN_PANE]}}
+    r = client.post("/api/layouts", json=body)
+    assert r.status_code == 201, r.text
+    pane = client.get(f"/api/layouts/{r.json()['id']}").json()["config"]["panes"][0]
+    assert pane["drawings"][0]["points"][0] == {"t": 1765000000, "p": "91000.5"}
+    assert pane["drawings"][1]["text"] == "weekly low"
+    assert pane["indicators"][1] == {"type": "rsi", "period": None, "color": None}
+    assert pane["analysis"] == {"enabled": True, "modules": ["fvg", "structure"],
+                                "show_invalidated": True, "max_per_kind": 3}
+    # Old layouts without the new fields still load, with analysis defaults.
+    old = client.post("/api/layouts", json=LAYOUT | {"name": "Old"}).json()
+    assert old["config"]["panes"][0]["analysis"]["enabled"] is True
+    for bad in ({"drawings": [{"id": "x", "type": "hline", "points": []}]},
+                {"drawings": [{"id": "x", "type": "pentagram",
+                               "points": [{"t": 1, "p": "1"}]}]},
+                {"indicators": [{"type": "sma", "period": 0}]},
+                {"indicators": [{"type": "rsi", "color": "red; x"}]},
+                {"analysis": {"modules": ["astrology"]}}):
+        pane = DRAWN_PANE | bad
+        r = client.post("/api/layouts", json={"name": "Bad",
+                                              "config": {"grid": "1x1", "panes": [pane]}})
+        assert r.status_code == 422, bad
+    for lay in client.get("/api/layouts").json():
+        if lay["name"] in ("Drawn", "Old"):
+            client.delete(f"/api/layouts/{lay['id']}")
 
 
 async def test_database_rejects_candles_without_valid_provenance():

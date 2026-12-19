@@ -107,11 +107,75 @@ export interface PriceAlert {
   trigger_feed_class: string | null;
 }
 
+export type IndicatorType = "sma" | "ema" | "rsi" | "macd" | "atr" | "rvol";
+export interface IndicatorConf { type: IndicatorType; period?: number | null; color?: string | null }
+
+export type DrawingType = "trendline" | "ray" | "hline" | "rect" | "fib" | "measure";
+/** Anchored in bar time (unix s, may lie beyond the last bar) and price, never in pixels. */
+export interface DrawingPoint { t: number; p: string | number }
+export interface Drawing { id: string; type: DrawingType; points: DrawingPoint[]; color?: string | null; text?: string | null }
+
+export const ANALYSIS_MODULES = [
+  "structure", "order_blocks", "liquidity_sweeps", "fvg", "equal_levels",
+  "support_resistance", "fibonacci", "orb", "volume", "swings",
+] as const;
+export type AnalysisModule = (typeof ANALYSIS_MODULES)[number];
+export const DEFAULT_MODULES: AnalysisModule[] = ANALYSIS_MODULES.filter((m) => m !== "swings");
+export interface AnalysisConf {
+  enabled: boolean; modules: AnalysisModule[]; show_invalidated: boolean;
+  /** The chart draws only the latest N detections of each kind (0 = all); the panel lists all. */
+  max_per_kind?: number;
+}
+export const DEFAULT_ANALYSIS: AnalysisConf = { enabled: true, modules: DEFAULT_MODULES, show_invalidated: false, max_per_kind: 3 };
+
 export interface PaneConfig {
   symbol: string;
   timeframe: Timeframe;
-  indicators: Record<string, unknown>[];
-  drawings: Record<string, unknown>[];
+  indicators: IndicatorConf[];
+  drawings: Drawing[];
+  analysis?: AnalysisConf;
+}
+
+export type DetectionStatus = "unconfirmed" | "confirmed" | "mitigated" | "invalidated";
+export type Direction = "bullish" | "bearish" | "neutral";
+export interface StatusEvent { status: DetectionStatus; at: string; price: string | null; note: string }
+export interface Detection {
+  id: string;
+  kind: string;
+  symbol: string;
+  timeframe: Timeframe;
+  direction: Direction;
+  formed_at: string;
+  detected_at: string;
+  bar_range: [string, string];
+  levels: Record<string, string>;
+  status: DetectionStatus;
+  initial_status: DetectionStatus;
+  /** Built from the whole window (S/R, Fibonacci): not "known at" any past bar. */
+  window_dependent?: boolean;
+  history: StatusEvent[];
+  invalidation: string;
+  invalidation_level: string | null;
+  explanation: string;
+  params: Record<string, unknown>;
+  disclaimer: string;
+}
+
+export interface AnalysisPayload {
+  symbol: string;
+  timeframe: Timeframe;
+  kind: "analysis" | "unavailable";
+  engine_version: string;
+  modules?: string[];
+  params?: Record<string, unknown>;
+  bars_used?: number;
+  last_closed_bar?: string | null;
+  provenance?: Provenance;
+  indicators: Record<string, Record<string, { t: number; v: number }[]>>;
+  detections: Detection[];
+  notes?: string[];
+  reason?: string;
+  disclaimer: string;
 }
 
 export type Grid = "1x1" | "1x2" | "2x1" | "2x2" | "1x3" | "3x1";

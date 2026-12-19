@@ -3,12 +3,15 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** Milestone 3 (market data & charting) complete. Crypto works with no keys
-(Coinbase, Kraken fallback); forex, US stocks/ETFs and FRED indices activate when you add
-free keys to `.env`.
+**Status:** Milestone 4 (technical analysis & drawing tools) complete. Charts show
+server-computed indicators (MA, RSI, MACD, ATR, relative volume) and explained, auditable
+pattern detections (BOS/CHoCH, order blocks, FVGs, sweeps, equal highs/lows, S/R, Fibonacci,
+opening-range breakouts, volume spikes). These are pattern detection, **not trading
+signals**. Crypto works with no keys (Coinbase, Kraken fallback); forex, US stocks/ETFs and
+FRED indices activate when you add free keys to `.env`.
 See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-![Charts](docs/screenshots/m3-02-layout-2x2.png)
+![Analysis](docs/screenshots/m4-01-analysis-btc-15m.png)
 
 ## Run it (Docker)
 
@@ -55,7 +58,8 @@ backend/app/
   catalog/     instruments for all 7 asset classes + coverage reporting
   persistence/ SQLAlchemy models; migrations/ holds Alembic
   alerts/      pure price-alert crossing rules
-  api/         FastAPI routes (auth, system, market, candles, alerts, layouts, WebSocket)
+  ta/          pure, deterministic TA engine: indicators + pattern detectors (no I/O)
+  api/         FastAPI routes (auth, system, market, candles, analysis, alerts, layouts, WebSocket)
   worker/      heartbeat, commands, live quote hub + alert evaluation
   execution/   paper-only constant; reachable only via risk/
   risk/ ta/ intel/ news/ journal/   later milestones (boundaries already enforced)
