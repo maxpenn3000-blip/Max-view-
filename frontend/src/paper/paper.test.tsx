@@ -141,3 +141,14 @@ test("plan-trade link carries direction and the invalidation level, never for ne
   expect(planTradeHref({ ...d, direction: "neutral" })).toBeNull();
   expect(planTradeHref({ ...d, status: "invalidated" })).toBeNull();
 });
+
+describe("check value formatting", () => {
+  it("trims trailing zeros from prices only", async () => {
+    const { trim } = await import("./Checks");
+    expect(trim("44989.6261260000")).toBe("44989.626126");
+    expect(trim("45000.0000000000")).toBe("45000");
+    expect(trim("$1000.00")).toBe("$1000.00");
+    expect(trim("1E-8")).toBe("1E-8");
+    expect(trim(null)).toBe(null);
+  });
+});

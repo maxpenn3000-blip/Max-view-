@@ -269,14 +269,18 @@ class SizeIn(BaseModel):
     symbol: str = Field(min_length=1, max_length=32)
     side: Literal["buy", "sell"]
     stop: Decimal = Field(gt=0, max_digits=24, decimal_places=10)
-    entry: Decimal | None = Price
+    entry: Decimal | None = Price  # explicit planned entry; else derived from the order below
+    type: Literal["market", "limit", "stop", "stop_limit"] = "market"
+    limit_price: Decimal | None = Price
+    stop_price: Decimal | None = Price
     risk_pct: Decimal | None = Field(default=None, gt=0, le=10)
 
 
 @router.post("/paper/size")
 async def position_size(body: SizeIn, eng: RiskEngine = Depends(engine)) -> dict[str, Any]:
     r, ctx = await _call(eng.size(body.symbol, body.side, body.stop, body.entry,
-                                  body.risk_pct))
+                                  body.risk_pct, otype=body.type, limit=body.limit_price,
+                                  stop_price=body.stop_price))
     return {"qty": s(r.qty), "risk_budget": s(r.risk_budget), "risk_at_qty": s(r.risk_at_qty),
             "per_unit_risk": s(r.per_unit_risk), "notional": s(r.notional), "note": r.note,
             **{k: s(v) for k, v in ctx.items()}}

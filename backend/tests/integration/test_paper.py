@@ -93,6 +93,32 @@ async def test_market_bracket_order_fills_from_the_real_quote(paper):
                                                   "stop_loss", "live_quote", "open_positions"}
 
 
+async def test_checks_measure_from_the_slipped_fill_not_the_raw_ask(paper):
+    """Regression (found live on BTC): a take-profit between the ask and the slipped market
+    fill used to pass, so the entry filled through its own target and closed at once."""
+    client, app = paper
+    await put_quote(app, "BTC/USD", "59990", "60010")  # fill would be 60022.002
+    r = (await client.post("/api/paper/orders",
+                           json={**BTC_BUY, "take_profit": "60015"})).json()
+    assert not r["ok"] and failed(r) == {"take_profit"}
+    tp = next(c for c in r["checks"] if c["name"] == "take_profit")
+    assert D(tp["limit"]) == D("60022.002")
+    # a size suggestion from the live quote passes the same checks on the same quote
+    sz = (await client.post("/api/paper/size", json={"symbol": "BTC/USD", "side": "buy",
+                                                    "stop": "58000"})).json()
+    assert D(sz["entry"]) == D("60022.002")
+    ok = (await client.post("/api/paper/orders",
+                            json={**BTC_BUY, "qty": sz["qty"], "stop_loss": "58000",
+                                  "take_profit": "60100"})).json()
+    assert ok["ok"], failed(ok)
+    risk = next(c for c in ok["checks"] if c["name"] == "risk_per_trade")
+    assert D(risk["value"].strip("$")) <= 1000
+    stop_entry = (await client.post("/api/paper/size", json={
+        "symbol": "BTC/USD", "side": "buy", "stop": "58000", "type": "stop",
+        "stop_price": "60100"})).json()
+    assert D(stop_entry["entry"]) == D("60112.02")  # the stop plus slippage
+
+
 async def test_rejections_are_explained_and_audited(paper):
     client, app = paper
     no_quote = (await client.post("/api/paper/orders", json=BTC_BUY)).json()

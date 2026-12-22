@@ -10,7 +10,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
-from app.execution.fills import Arm, CostModel, Fill, evaluate, touch
+from app.execution.fills import Arm, CostModel, Fill, evaluate, expected_entry, touch
 from app.journal.stats import ClosedTrade, compute, max_drawdown
 from app.risk.rules import (
     AccountView,
@@ -34,6 +34,27 @@ assert T is not None
 
 
 # ---------------------------------------------------------------- fills
+def test_expected_entry_is_where_the_fill_lands() -> None:
+    assert expected_entry("buy", "market", T, COST) == D("101.101")  # ask + 10 bps
+    assert expected_entry("sell", "market", T, COST) == D("98.901")
+    assert expected_entry("buy", "market", None, COST) is None
+    assert expected_entry("buy", "limit", T, COST, limit=D("100")) == D("100")
+    assert expected_entry("buy", "stop", T, COST, stop=D("105")) == D("105.105")
+    # already through the stop: it fills at the touch plus slippage
+    assert expected_entry("buy", "stop", T, COST, stop=D("100")) == D("101.101")
+    assert expected_entry("sell", "stop_limit", T, COST, stop=D("95"), limit=D("94")) == D("94")
+
+
+@given(st.decimals(min_value=1, max_value=100000, places=2),
+       st.decimals(min_value=0, max_value=50, places=2), st.sampled_from(["buy", "sell"]))
+def test_a_market_fill_never_lands_beyond_the_expected_entry(px: D, slip: D, side: str) -> None:
+    t = touch(px, px + 1, None, D(0))
+    assert t is not None
+    c = CostModel(slippage_bps=slip)
+    f = evaluate(side, "market", t, c)  # type: ignore[arg-type]
+    assert isinstance(f, Fill) and f.price == expected_entry(side, "market", t, c)  # type: ignore[arg-type]
+
+
 def test_touch_uses_bid_ask_or_labels_a_modelled_spread() -> None:
     assert T.basis == "quoted"
     m = touch(None, None, D("100"), D(20))

@@ -113,6 +113,23 @@ def evaluate(side: Side, otype: OrderType, t: Touch, cost: CostModel, *,
     raise ValueError(f"unknown order type {otype}")
 
 
+def expected_entry(side: Side, otype: OrderType, t: Touch | None, cost: CostModel, *,
+                   limit: Decimal | None = None, stop: Decimal | None = None) -> Decimal | None:
+    """The worst price an entry is expected to fill at, for risk checks and sizing, so the
+    stop-loss/take-profit placement and risk are measured from where the fill really lands:
+    market at the touch plus slippage; stop at the stop (or the touch, if already through it)
+    plus slippage; limit and stop-limit at the limit (a fill is never worse than it)."""
+    if otype in ("limit", "stop_limit"):
+        return limit
+    if otype == "market":
+        return None if t is None else _taker(side, t, cost.slippage_bps).price
+    if stop is None:
+        return None
+    ref = stop if t is None else (max(stop, t.ask) if side == "buy" else min(stop, t.bid))
+    slip = cost.slippage_bps / BPS
+    return q(ref * (1 + slip) if side == "buy" else ref * (1 - slip))
+
+
 def fee(price: Decimal, qty: Decimal, multiplier: Decimal, cost: CostModel) -> Decimal:
     return q(price * qty * multiplier * cost.fee_bps / BPS)
 

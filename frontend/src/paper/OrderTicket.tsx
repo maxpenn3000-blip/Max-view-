@@ -58,7 +58,8 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
       method: "POST",
       body: JSON.stringify({
         symbol, side, stop: clean(sl),
-        entry: type === "market" ? null : clean(needLimit ? limit : stop),
+        // the server derives the expected fill (incl. slippage) from the order itself
+        type, limit_price: needLimit ? clean(limit) : null, stop_price: needStop ? clean(stop) : null,
         risk_pct: clean(riskPct),
       }),
     }),

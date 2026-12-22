@@ -386,6 +386,124 @@ check("news: real headlines from official feeds, linked to the publisher, source
       `${newsCount} items`);
 await page.screenshot({ path: `${OUT}/m5-03-news.png` });
 
+// ------------------------------------------------------------------ Milestone 6: paper trading
+// Real orders against the live BTC/USD quote; every decision comes from the backend risk engine.
+const req = page.request;
+const acct0 = await (await req.get(`${BASE}/api/paper/account`)).json();
+for (const p of acct0.positions ?? []) await req.post(`${BASE}/api/paper/positions/${p.id}/close`, { data: {} });
+const working = await (await req.get(`${BASE}/api/paper/orders?status=working`)).json();
+for (const o of working.filter((o) => o.role === "entry")) await req.delete(`${BASE}/api/paper/orders/${o.id}`);
+const resetR = await req.post(`${BASE}/api/paper/reset`, { data: { starting_balance: "100000" } });
+check("paper account resets when flat and not locked out", resetR.ok(), String(resetR.status()));
+const lastQ = async () => (await (await req.get(`${BASE}/api/quotes/last?symbols=BTC/USD`)).json())["BTC/USD"];
+const px = (x, d = 2) => (Math.round(x * 10 ** d) / 10 ** d).toFixed(d);
+
+await page.getByRole("link", { name: "Paper Trading" }).click();
+const ticket = page.getByLabel("Order ticket");
+await ticket.getByTestId("ticket-quote").getByText(/^Bid/).waitFor({ timeout: 30000 });
+let ask = Number((await lastQ()).ask);
+// 1) a stop-loss above the entry of a buy is refused, with every check listed
+await ticket.getByLabel("Stop-loss").fill(px(ask * 1.01));
+await ticket.getByLabel("Quantity").fill("0.1");
+await ticket.locator("button.submit").click();
+const decision = ticket.getByTestId("order-decision");
+await decision.waitFor({ timeout: 10000 });
+check("ticket: server rejects a buy with its stop-loss above the entry and lists every check",
+      /^Rejected/.test((await decision.textContent()) ?? "")
+      && (await decision.locator("li").count()) >= 11,
+      `${((await decision.textContent()) ?? "").slice(0, 120)} · ${await decision.locator("li").count()} checks`);
+// 2) size from the stop-loss at 0.5% risk, then submit a market bracket
+ask = Number((await lastQ()).ask);
+await ticket.getByLabel("Stop-loss").fill(px(ask * 0.99));
+await ticket.getByLabel("Take-profit").fill(px(ask * 1.02));
+await ticket.getByLabel("Risk percent").fill("0.5");
+await ticket.getByRole("button", { name: "Size from stop-loss" }).click();
+await ticket.getByTestId("size-result").waitFor({ timeout: 10000 });
+const sizedQty = await ticket.getByLabel("Quantity").inputValue();
+await ticket.getByLabel("Order note").fill("e2e: market bracket sized at 0.5% risk");
+await ticket.locator("button.submit").click();
+await decision.getByText(/^Accepted/).waitFor({ timeout: 10000 });
+check("ticket: sized market bracket fills from the live quote, all checks pass",
+      Number(sizedQty) > 0 && (await decision.locator("li.fail").count()) === 0,
+      `qty ${sizedQty}`);
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/m6-01-paper-ticket.png`, fullPage: true });
+// 3) a resting limit order far below the market stays working
+ask = Number((await lastQ()).ask);
+await ticket.getByRole("button", { name: "Limit", exact: true }).click();
+await ticket.getByLabel("Limit price").fill(px(ask * 0.95));
+await ticket.getByLabel("Stop-loss").fill(px(ask * 0.94));
+await ticket.getByLabel("Take-profit").fill("");
+await ticket.getByLabel("Quantity").fill("0.1");
+await ticket.getByLabel("Order note").fill("e2e: resting limit");
+await ticket.locator("button.submit").click();
+await decision.getByText(/^Accepted/).waitFor({ timeout: 10000 });
+await page.getByLabel("Working orders").locator("tbody tr").first().waitFor({ timeout: 10000 });
+const posRows = await page.getByLabel("Open positions").locator("tbody tr").count();
+check("positions table shows the live position, working orders show the resting limit",
+      posRows >= 1 && (await page.getByLabel("Working orders").getByText("BTC/USD").count()) >= 1);
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/m6-02-positions-orders.png`, fullPage: true });
+
+await page.getByRole("tab", { name: "Risk log" }).click();
+const rlog = page.getByTestId("risk-log");
+await rlog.locator('[data-kind="order.filled"]').first().waitFor({ timeout: 10000 });
+const rtext = (await rlog.textContent()) ?? "";
+check("risk log records the rejection, the fill and the working order (append-only audit)",
+      /order\.rejected/.test(rtext) && /order\.filled/.test(rtext) && /order\.submitted/.test(rtext));
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/m6-03-risk-log.png`, fullPage: true });
+await page.getByRole("tab", { name: "Risk rules" }).click();
+const rules = page.getByLabel("Risk settings");
+await rules.waitFor({ timeout: 5000 });
+check("risk rules form shows the backend-enforced settings",
+      await rules.getByRole("button", { name: "Save risk rules" }).isVisible());
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/m6-04-risk-rules.png`, fullPage: true });
+
+// 4) the open position appears on the chart (entry/SL/TP lines) and drives the Tug-of-War levels
+await page.getByRole("link", { name: "Charts" }).click();
+await pane(0).locator(".chart-host canvas").first().waitFor({ timeout: 15000 });
+await page.waitForTimeout(3000);
+await page.screenshot({ path: `${OUT}/m6-06-chart-position-lines.png` });
+await pane(0).getByRole("button", { name: "Tug-of-War" }).click();
+const lsrc = pane(0).getByTestId("levels-source");
+await lsrc.waitFor({ timeout: 15000 });
+check("Tug-of-War levels come from the open paper position (read-only)",
+      /paper long/.test((await lsrc.textContent()) ?? "")
+      && (await pane(0).getByLabel("Stop-loss").getAttribute("readonly")) !== null);
+await page.waitForTimeout(2000);
+await page.screenshot({ path: `${OUT}/m6-07-tug-paper-levels.png` });
+await pane(0).getByRole("button", { name: "Candles" }).click();
+
+// 5) close at market, cancel the resting order, then journal the closed trade
+await page.getByRole("link", { name: "Paper Trading" }).click();
+await page.getByRole("tab", { name: /Positions/ }).click();
+const posTable = page.getByLabel("Open positions");
+await posTable.getByRole("button", { name: "Close…" }).first().click();
+await page.getByRole("button", { name: /^Close all/ }).click();
+await posTable.getByText("BTC/USD").first().waitFor({ state: "detached", timeout: 10000 });
+await page.getByLabel("Working orders").getByRole("button", { name: "Cancel" }).first().click();
+await page.getByLabel("Working orders").getByText("BTC/USD").first().waitFor({ state: "detached", timeout: 10000 });
+check("position closes at market and the resting order cancels", true);
+
+await page.getByRole("link", { name: "Trade Journal" }).click();
+const trades = page.getByLabel("Journal trades");
+await trades.getByRole("button", { name: "Write" }).first().click();
+const editor = page.getByLabel("Journal entry");
+await editor.getByLabel("Entry title").fill("BTC 15m bracket (e2e)");
+await editor.getByLabel("Setup").fill("breakout");
+await editor.getByLabel("Tags").fill("e2e, btc, bracket");
+await editor.getByRole("button", { name: "4", exact: true }).click();
+await editor.getByLabel("Entry notes").fill("Entered on the live quote, exited manually to test the flow.");
+await editor.getByRole("button", { name: "Save entry" }).click();
+await trades.getByText("BTC 15m bracket (e2e)").first().waitFor({ timeout: 10000 });
+const jstats = (await page.getByTestId("journal-stats").textContent()) ?? "";
+check("journal saves notes, setup, tags and rating against the closed trade; stats include it",
+      /1/.test(jstats) && (await trades.getByText("e2e").count()) >= 1, jstats.slice(0, 80));
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/m6-05-journal.png`, fullPage: true });
+
 const mobile = await browser.newContext({ ...devices["iPhone 15"] });
 await mobile.addCookies(await ctx.cookies());
 const m = await mobile.newPage();

@@ -26,7 +26,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.domain import Quote
 from app.execution import broker
 from app.execution.broker import QuoteSnap
-from app.execution.fills import Arm, CostModel, Fill, Touch, evaluate, q, touch
+from app.execution.fills import (
+    Arm,
+    CostModel,
+    Fill,
+    OrderType,
+    Touch,
+    evaluate,
+    expected_entry,
+    q,
+    touch,
+)
 from app.persistence.models import (
     AccountSession,
     EquitySnapshot,
@@ -469,13 +479,10 @@ class RiskEngine:
             t = _touch(qs, s)
             qi = quote_info(qs, now)
 
-            entry: Decimal | None
-            if req.type == "market":
-                entry = None if t is None else (t.ask if req.side == "buy" else t.bid)
-            elif req.type in ("limit", "stop_limit"):
-                entry = req.limit_price
-            else:
-                entry = req.stop_price
+            # Measured from where the fill is expected to land (incl. slippage), so a
+            # take-profit can't sit inside the entry fill and the risk isn't understated.
+            entry = expected_entry(req.side, req.type, t, cost_model(s),
+                                   limit=req.limit_price, stop=req.stop_price)
             if entry is None:
                 checks = [Check("not_locked_out", lockout is None,
                                 f"Locked out: {lockout.message}" if lockout else
@@ -703,8 +710,11 @@ class RiskEngine:
         return Result(True, "Cancelled", order=order)
 
     async def size(self, symbol: str, side: Literal["buy", "sell"], stop: Decimal,
-                   entry: Decimal | None, risk_pct: Decimal | None) -> tuple[SizeResult, dict]:
-        """Position-size suggestion. Uses at most the configured risk per trade."""
+                   entry: Decimal | None, risk_pct: Decimal | None, *,
+                   otype: OrderType = "market", limit: Decimal | None = None,
+                   stop_price: Decimal | None = None) -> tuple[SizeResult, dict]:
+        """Position-size suggestion. Uses at most the configured risk per trade. Without an
+        explicit entry it sizes from where the order is expected to fill (as submit checks)."""
         await self._ensure_account()
         now = self.clock()
         async with self.sm() as db:
@@ -716,9 +726,11 @@ class RiskEngine:
                                                 extra=[(inst.symbol, sp.currency)])
         t = _touch(quotes.get(inst.symbol), s)
         if entry is None:
-            if t is None:
-                raise Conflict("no live quote to size from; enter an entry price")
-            entry = t.ask if side == "buy" else t.bid
+            entry = expected_entry(side, otype, t, cost_model(s), limit=limit, stop=stop_price)
+            if entry is None:
+                raise Conflict("no live quote to size from; enter an entry price"
+                               if otype == "market" else
+                               f"a {otype} order needs its trigger/limit price to size from")
         if not stop_side_ok(side, entry, stop):
             raise Conflict(f"a {side} stop must be {'below' if side == 'buy' else 'above'} "
                            f"the entry {entry}")

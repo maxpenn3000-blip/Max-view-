@@ -3,17 +3,24 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** Milestone 5 complete:
-- **Heatmap** of all 66 instruments with 7 colour metrics.
-- **Screener** over daily metrics and recent 15m/30m/4h detections.
-- **News** from official Fed/EIA feeds, plus Alpaca News with your keys.
-- **Cross-market confirmation engine**, independent of the TA engine and audited.
-- **Tug-of-War view**: an alternative to candlesticks on the same live stream.
+**Status:** Milestone 6 complete:
+- **Paper trading** on live quotes: market, limit, stop and stop-limit orders with SL/TP
+  brackets (OCO), filled by the worker even with no browser open.
+- **Backend risk engine**: risk per trade, daily-loss lockout, exposure caps and max
+  positions. It is the only path to the paper broker, and every decision is in an
+  append-only audit log.
+- **Trade journal** with notes, tags, ratings, screenshots and performance statistics.
+- Open positions are drawn on charts and feed the Tug-of-War levels.
 
-Earlier milestones provide charts, server-computed indicators and explained pattern detections.
+Milestone 5 added heatmaps, the screener, news, the cross-market confirmation engine and the
+Tug-of-War view. Earlier milestones provide charts, server-computed indicators and explained pattern detections.
 None of it is a trading signal. Crypto works with no keys (Coinbase, Kraken fallback); forex,
 US stocks/ETFs and FRED indices activate when you add free keys to `.env`.
 See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+![Paper trading: ticket with every risk check](docs/screenshots/m6-01-paper-ticket.png)
+
+![Trade journal](docs/screenshots/m6-05-journal.png)
 
 ![Tug-of-War view](docs/screenshots/m5-06-tug-of-war.png)
 
@@ -68,10 +75,12 @@ backend/app/
   intel/       pure confirmation engine: relationship graph, return statistics (never imports ta/)
   news/        news adapters: official RSS (Fed, EIA), Alpaca News
   services/    scanner (snapshots), confirmation runs, news polling, detection audit
-  api/         FastAPI routes (auth, system, market, candles, analysis, intel, news, alerts, layouts, WebSocket)
-  worker/      heartbeat, commands, live quotes + alerts, snapshot scanner, news poller
-  execution/   paper-only constant; reachable only via risk/
-  risk/ journal/   Milestone 6 (boundaries already enforced)
+  api/         FastAPI routes (auth, system, market, candles, analysis, intel, news, alerts, layouts, paper, risk, journal, WebSocket)
+  worker/      heartbeat, commands, live quotes + alerts, paper order watcher, snapshot scanner, news poller
+  execution/   paper fill rules (pure) + paper broker; asserts paper mode; reachable only via risk/
+  risk/        risk rules, sizing, sessions, valuation (pure) + RiskEngine, the only order gate
+  journal/     trade statistics (pure: expectancy, profit factor, R, drawdown)
 frontend/src/  React + TypeScript (Vite); charts/ uses Lightweight Charts 5.4 (Apache-2.0, attribution shown);
-               heatmap/ screener/ tug/ hold the pure logic behind those views
+               heatmap/ screener/ tug/ hold the pure logic behind those views;
+               paper/ holds the ticket, positions, equity curve and risk panels
 ```

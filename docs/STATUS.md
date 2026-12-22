@@ -1,5 +1,90 @@
 # TraderView: status
 
+## Milestone 6: Paper trading, risk engine, trade journal. Status: complete (pending your review)
+
+Verified 2026-12-22 on the full Docker Compose stack through nginx (**52/52 browser checks**,
+9 new for M6), with **227 backend tests** (2 skipped live tests) and **79 frontend tests**.
+All six import-linter contracts hold. Every order in the screenshots was filled from a real
+Coinbase BTC/USD quote at that moment.
+
+**Paper only.** No broker connection exists. `execution/` asserts paper mode at import, and
+a test fails the build if an order route appears anywhere but `/api/paper/*` or `/api/risk/*`,
+or if `execution/` or `risk/` gains a network client.
+
+### Works (tested)
+
+| Area | What works | Evidence |
+|---|---|---|
+| Fill rules (`execution/fills.py`, pure) | Market orders fill at ask/bid plus adverse slippage. Limit orders fill at the touch once reachable, **never worse than the limit**. Stop orders fill at the touch plus slippage, so a gap fills at the gapped price. Stop-limit orders arm on the stop, then act as a limit. With no bid/ask, a modelled spread around the last price is used and **every such fill is labelled "modelled"**. No order book: an order fills in full or not at all | Unit tests + hypothesis properties (limit never worse than limit; market fill = expected entry) |
+| Paper broker (`execution/broker.py`) | Positions, fills, and SL/TP child orders. OCO: when the stop or target fills, the other is cancelled. Partial closes resize the child orders. Realized P&L, fees and cash. Each fill stores the quote it used (bid/ask/last, source, feed class, timestamp) | Integration tests: bracket, SL with OCO, partial close then TP, limit, stop-limit |
+| **Risk engine (`risk/engine.py`)**, the only gate | Every order runs **all** checks with no early exit, so the audit is complete: lockout, tradable, live quote (realtime, or delayed only if allowed; ≤30 s old), quantity step, FX conversion to USD, positive equity, stop-loss side, take-profit side, **risk per trade** (stop distance + exit slippage + round-trip fees; no stop means the whole value counts as risk), **exposure per asset class**, **daily loss**, max open positions. Each mutation locks the account row (`SELECT … FOR UPDATE`), so concurrent orders can't both pass | 17 integration tests incl. concurrency (5 parallel orders, max 1 position → exactly 1 accepted) |
+| Live-quote rule | A DB check constraint makes a fill on a simulated or historical quote impossible even if code is wrong | Integration test |
+| Daily-loss lockout | When session loss reaches the limit (default 3% of session-start equity): lockout until the session reset (17:00 America/New_York by default), working entry orders cancelled, banner shown. **No unlock route.** Exits (close, SL/TP) are never blocked. Self-lockout button for a cooling-off period | Integration test |
+| Settings | Stricter changes apply immediately. Looser changes (and session-time changes) wait for the next session reset and are shown as pending. A never-traded account applies everything at once | Integration test + UI (`m6-04`) |
+| Audit | Every decision goes to `risk_events`, which is **append-only** (a DB trigger rejects UPDATE/DELETE) | Integration test; risk log tab (`m6-03`) |
+| Sizing | "Size from stop-loss": quantity = risk budget ÷ per-unit risk, rounded *down* to the instrument step. It uses the same expected fill price and formula as the risk check, so a suggestion passes on the same quote | Hypothesis property + integration test |
+| Worker | Watches paper symbols even with no browser open. Exits are processed before entries. Marks refresh every 5 s; the engine check (pending settings, session baseline, daily loss, equity snapshots) runs every 5 s | Integration test; **live**: the worker filled a BTC take-profit at 17:38:40 UTC on a real quote |
+| Paper Trading page | Tiles (equity, cash, unrealized, session realized, daily-loss meter, open/limit, closed trades), ticket with live quote and feed badge, the server's decision listing every check with value and limit, positions (edit SL/TP, close all or part), working orders (cancel), equity curve, fills, risk log, risk rules, reset (only when flat) | Component tests + e2e (`m6-01` … `m6-04`) |
+| Chart integration | An open position draws entry/SL/TP lines on its chart and supplies the Tug-of-War levels (read-only, tagged "paper long/short"). "Plan a paper trade from this detection" pre-fills the ticket with the detection's levels and links the detection id to the trade | e2e (`m6-06`, `m6-07`) + component test |
+| Trade journal | Every paper trade is listed automatically. Per trade: title, setup, tags, 1–5 execution rating, notes, screenshots (file or paste; PNG/JPEG/WebP checked by magic bytes, 5 MB each, 12 per entry). Free-standing notes. Stats: win rate, net P&L, expectancy, profit factor, average R, max drawdown, longest losing streak, grouped by tag/setup/symbol/side, with a small-sample warning | Integration + component tests + e2e (`m6-05`) |
+
+### Not verified / limitations
+
+- **Live paper trading works only for crypto in this environment.** Forex, stocks and ETFs
+  need your free keys for live quotes; until then their orders are rejected by the live-quote
+  check. **Futures have no feed**, so futures orders are always rejected (multipliers are in
+  place: ES 50, NQ 20, CL 1000, GC 100, …).
+- Stock orders outside market hours are rejected as stale (no live quote), by design.
+- No order book or liquidity model: fills are all-or-nothing at the touch. No margin model:
+  per-asset-class exposure caps stand in for leverage limits (forex 500%, futures 300%,
+  others 100% of equity).
+- **If the worker is down, stops are not watched.** They fill on the next quote after it
+  restarts, at that (possibly gapped) price. Same as a real gap.
+- Whole-share quantities for stocks/ETFs; crypto to 1e-8.
+- Instruments priced in another currency need a live conversion quote (e.g. EUR/USD);
+  without one the order is rejected. Open positions fall back to the entry FX rate, labelled.
+- A market order sized off a very tight stop is sensitive to price movement between sizing
+  and submitting; if the price moves, the risk check can reject it. That is the safe
+  direction, but resize before resubmitting.
+- The session's starting equity is recorded on the first check of each session.
+
+### Bugs found and fixed during this milestone
+
+1. **Take-profit inside the entry fill (found live on BTC).** Stop-loss/take-profit placement
+   and trade risk were measured from the raw ask, but market fills add slippage. A buy with
+   its target between the ask and the slipped fill passed the checks, filled above its own
+   target, and the worker closed it at once. Risk was also understated by the entry
+   slippage. Now one pure function, `expected_entry`, gives the expected fill (market:
+   touch + slippage; stop: stop or touch + slippage; limit/stop-limit: the limit) for both
+   the checks and sizing. The size endpoint takes the order type, so the ticket no longer
+   guesses. A regression test reproduces the live case; a property test pins market fills to
+   the expected entry.
+2. Returned ORM objects were expired by an explicit rollback, and new orders lacked their
+   instrument (DetachedInstanceError). Fixed: no explicit rollback; instrument attached.
+3. `updated_at` with SQL `onupdate` expired rows after commit. Now set in Python.
+4. Import cycle (broker → risk). Broker made self-contained; a new contract forbids
+   `execution` from importing upward.
+5. The journal imported `app.execution` (a contract violation). It has its own rounding helper now.
+6. The decision panel's value/limit column overflowed the ticket and printed prices with ten
+   decimals. Values now wrap under the message, and trailing zeros are trimmed.
+7. Several test expectations of my own were wrong (e.g. a no-stop order correctly fails both
+   stop-loss and risk-per-trade; a stop-limit second fill was correct). Each was checked
+   against the rule before changing the test.
+
+### Remaining work
+
+- **M7:** hardening, backups, performance, and a security review.
+- Carried into later work:
+  - Trailing stops, time-in-force (GTC/day), and bracket edits from the chart by dragging lines.
+  - A liquidity/partial-fill model and a margin model, if you want more realism.
+  - Paper fills for forex/stocks once your OANDA/Alpaca keys are in `.env` (code paths are tested; live not verified here).
+  - Journal export (CSV) and equity-curve benchmarks.
+  - Items carried over from M5 (Order Flow, EIA/NOAA/COT, economic calendar, detection alerts).
+- **Live trading is not built and stays off.** It needs your explicit approval as a separate
+  integration with its own independent risk controls.
+
+---
+
 ## Milestone 5: Heatmaps, screener, news, cross-market confirmation (+ Tug-of-War view). Status: complete (pending your review)
 
 Verified 2026-12-19 on the full Docker Compose stack through nginx (**43/43 browser checks**,
@@ -286,7 +371,7 @@ API, worker, nginx + SPA) and on plain PostgreSQL 16.
 | ~~3: Market data & charting~~ | Done (see above). Open: live verification of OANDA, Alpaca and FRED once keys are in `.env` |
 | ~~4: TA & drawing tools~~ | Indicators (MA, RSI, MACD, ATR, volume) and detectors (FVG, order blocks, BOS, CHoCH, liquidity sweeps, equal highs/lows, S/R, Fibonacci, opening-range breakouts), each with symbol, timeframe, detection time, levels, direction, confirmation status and invalidation, never presented as a signal; drawing tools persisted per layout |
 | ~~5: Heatmaps, screener, intelligence~~ | Done (see above), plus the Tug-of-War view. Deferred: EIA/NOAA/COT adapters and the economic calendar |
-| 6: Paper trading, risk, journal | Paper broker, server-side risk engine with lockout, journal |
+| ~~6: Paper trading, risk, journal~~ | Done (see above): paper broker, backend risk engine with lockout and append-only audit, journal |
 | 7: Hardening | Security review, load tests, backups, deployment guide |
 
 **Still needed from you (all free, optional):** OANDA practice token + account id, Alpaca
