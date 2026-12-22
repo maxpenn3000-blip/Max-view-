@@ -40,26 +40,35 @@ def _unb64(s: str) -> bytes:
 
 def issue_session(secret: str, ttl_seconds: int, *, now: float | None = None) -> str:
     now = time.time() if now is None else now
-    payload = _b64(json.dumps({"sub": "owner", "exp": int(now + ttl_seconds),
-                               "jti": secrets.token_hex(8)}).encode())
+    payload = _b64(json.dumps({"sub": "owner", "iat": round(now, 3), "exp": int(now + ttl_seconds),
+                               "jti": secrets.token_hex(16)}).encode())
     sig = _b64(hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest())
     return f"{payload}.{sig}"
 
 
-def verify_session(token: str, secret: str, *, now: float | None = None) -> bool:
+def session_claims(token: str, secret: str, *, now: float | None = None) -> dict | None:
+    """The token's claims if its signature is valid and it hasn't expired, else None.
+    Revocation (logout, sign-out-everywhere) is checked by the caller against Redis."""
     now = time.time() if now is None else now
     try:
         payload, sig = token.split(".")
     except ValueError:
-        return False
+        return None
     expected = _b64(hmac.new(secret.encode(), payload.encode(), hashlib.sha256).digest())
     if not hmac.compare_digest(sig, expected):
-        return False
+        return None
     try:
         data = json.loads(_unb64(payload))
     except (ValueError, json.JSONDecodeError):
-        return False
-    return data.get("sub") == "owner" and isinstance(data.get("exp"), int) and data["exp"] > now
+        return None
+    if not (isinstance(data, dict) and data.get("sub") == "owner"
+            and isinstance(data.get("exp"), int) and data["exp"] > now):
+        return None
+    return data
+
+
+def verify_session(token: str, secret: str, *, now: float | None = None) -> bool:
+    return session_claims(token, secret, now=now) is not None
 
 
 if __name__ == "__main__":  # python -m app.core.security hash  (reads password from stdin)

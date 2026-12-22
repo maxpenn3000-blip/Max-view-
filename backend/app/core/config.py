@@ -20,7 +20,11 @@ class Settings(BaseSettings):
     owner_password_hash: SecretStr = SecretStr("")
     session_ttl_hours: int = 12
     cookie_secure: bool = False  # set true behind HTTPS
-    login_attempts_per_minute: int = 10
+    login_attempts_per_minute: int = 10  # per client address
+    login_attempts_global_per_minute: int = 120  # all clients together (bounds hashing CPU)
+    # Extra browser origins allowed to make state-changing requests (comma-separated), for
+    # unusual dev setups only. Same-origin requests never need this.
+    allowed_origins: str = ""
 
     worker_heartbeat_seconds: float = 5.0
     worker_stale_after_seconds: float = 20.0
@@ -47,6 +51,10 @@ class Settings(BaseSettings):
     # Paid providers: adapters exist, disabled until the owner approves and adds a key.
     massive_api_key: SecretStr = SecretStr("")
     databento_api_key: SecretStr = SecretStr("")
+
+    def extra_origins(self) -> frozenset[str]:
+        return frozenset(o.strip().rstrip("/") for o in self.allowed_origins.split(",")
+                         if o.strip())
 
     def require_secrets(self) -> None:
         missing = [

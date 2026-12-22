@@ -26,8 +26,13 @@ from app.persistence.models import (
     PaperPosition,
 )
 
+
+async def _account_exists(request: Request) -> None:
+    await request.app.state.risk.ensure_account()
+
+
 router = APIRouter(prefix="/api/journal", tags=["journal"],
-                   dependencies=[Depends(require_owner)])
+                   dependencies=[Depends(require_owner), Depends(_account_exists)])
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES_PER_ENTRY = 12

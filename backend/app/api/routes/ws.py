@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from app import __version__
 from app.api.deps import ws_authenticated
+from app.api.origin import cross_origin_reason
 from app.persistence.models import Instrument
 from app.realtime import (
     CHANNEL_EVENTS,
@@ -41,7 +42,12 @@ async def _known(app, symbols: list[str]) -> list[str]:  # type: ignore[no-untyp
 
 @router.websocket("/ws/events")
 async def events(ws: WebSocket) -> None:
-    if not ws_authenticated(ws):
+    reason = cross_origin_reason("WEBSOCKET", ws.headers,
+                                 ws.app.state.settings.extra_origins())
+    if reason is not None:
+        await ws.close(code=4403, reason="cross-origin connection refused")
+        return
+    if not await ws_authenticated(ws):
         await ws.close(code=4401, reason="authentication required")  # rejected pre-handshake
         return
     app = ws.app

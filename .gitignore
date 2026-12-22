@@ -13,3 +13,4 @@ frontend/test-results/
 *.log
 *.tsbuildinfo
 dump.rdb
+backups/

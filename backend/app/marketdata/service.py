@@ -11,7 +11,9 @@ Rules this module enforces:
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,7 +24,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.domain import AssetClass, Candle, LineSeries, Provenance, Timeframe
+from app.domain import AssetClass, Candle, CandleSeries, LineSeries, Provenance, Timeframe
 from app.marketdata.aggregate import aggregate_candles
 from app.marketdata.base import CapabilityNotAvailable, MarketDataProvider
 from app.marketdata.http import ProviderError
@@ -36,6 +38,9 @@ SOURCE_PREFERENCE = ("coinbase", "kraken", "oanda", "alpaca", "fred")
 #: Bars this close to "now" are re-fetched live, giving vendors time to finalise them.
 FINALISE_GRACE = timedelta(minutes=2)
 LINE_CACHE_SECONDS = 3600
+# The forming bar is re-fetched from the provider at most this often per series; charts
+# move it with the live quote stream in between. Concurrent identical fetches share one call.
+TAIL_CACHE_SECONDS = 5.0
 MAX_LIMIT = 2000
 
 
@@ -123,8 +128,35 @@ def find_gaps(candles: list[Candle], tf: Timeframe) -> list[tuple[datetime, date
 
 class CandleService:
     def __init__(self, sessionmaker: async_sessionmaker[AsyncSession], redis: Redis | None,
-                 providers: dict[str, MarketDataProvider]) -> None:
+                 providers: dict[str, MarketDataProvider], *,
+                 tail_cache_seconds: float = TAIL_CACHE_SECONDS) -> None:
         self.sm, self.redis, self.providers = sessionmaker, redis, providers
+        self.tail_cache_seconds = tail_cache_seconds
+        self._tails: dict[tuple[str, str, str, datetime], tuple[float, CandleSeries]] = {}
+        self._inflight: dict[tuple[str, str, str, datetime], asyncio.Task[CandleSeries]] = {}
+
+    async def _tail(self, pid: str, prov: MarketDataProvider, psym: str, native: Timeframe,
+                    a: datetime, b: datetime) -> tuple[CandleSeries, bool]:
+        """Live-tail fetch with a short cache and single-flight. Returns (series, from_cache).
+        A cached series keeps its own provenance timestamp, so the chart shows its true age."""
+        key = (pid, psym, native.value, a)
+        hit = self._tails.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1], True
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(prov.get_candles(psym, native, a, b))
+            self._inflight[key] = task
+            try:
+                series = await task
+            finally:
+                self._inflight.pop(key, None)
+            if self.tail_cache_seconds > 0:
+                now = time.monotonic()
+                self._tails = {k: v for k, v in self._tails.items() if v[0] > now}
+                self._tails[key] = (now + self.tail_cache_seconds, series)
+            return series, False
+        return await asyncio.shield(task), True
 
     # ------------------------------------------------------------------ selection
     def sources_for(self, inst: Instrument) -> list[tuple[str, str]]:
@@ -199,10 +231,15 @@ class CandleService:
         provenance: Provenance | None = None
 
         for a, b in [*holes, (tail_from, now + native.duration)]:
-            series = await prov.get_candles(psym, native, a, b)
+            shared = False
+            if a == cutoff:  # pure live tail (no history hole merged in): cache-eligible
+                series, shared = await self._tail(pid, prov, psym, native, a, b)
+            else:
+                series = await prov.get_candles(psym, native, a, b)
             provenance = series.provenance
             closed = [c for c in series.candles if c.complete and c.ts + native.duration <= cutoff]
-            await self._store(inst.id, native, pid, series.provenance, closed)
+            if not shared:  # a shared result was stored by the call that fetched it
+                await self._store(inst.id, native, pid, series.provenance, closed)
             log_end = min(b, cutoff)
             if log_end > a:
                 await self._log_fetch(inst.id, native, pid, a, log_end)

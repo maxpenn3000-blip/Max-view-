@@ -243,6 +243,10 @@ class RiskEngine:
         self.starting_balance = starting_balance
 
     # ------------------------------------------------------------------ plumbing
+    async def ensure_account(self) -> None:
+        """Create the paper account on first use (any page may be the first one opened)."""
+        await self._ensure_account()
+
     async def _ensure_account(self) -> None:
         async with self.sm() as db:
             if await db.scalar(select(PaperAccount.id).where(PaperAccount.status == "active")):

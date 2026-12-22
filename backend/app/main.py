@@ -6,9 +6,12 @@ from contextlib import asynccontextmanager
 from decimal import Decimal
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
 
 from app import __version__
+from app.api.origin import cross_origin_reason
+from app.api.ratelimit import LoginLimiter
 from app.api.routes import (
     alerts,
     analysis,
@@ -27,7 +30,6 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 from app.marketdata.base import MarketDataProvider
 from app.marketdata.factory import build_providers, build_registry
-from app.marketdata.resilience import TokenBucket
 from app.marketdata.service import CandleService
 from app.persistence.db import make_engine, make_sessionmaker
 from app.risk.engine import RiskEngine
@@ -54,7 +56,8 @@ def create_app(settings: Settings | None = None, *,
                                           app.state.providers)
         app.state.risk = RiskEngine(app.state.sessionmaker, app.state.redis,
                                     starting_balance=Decimal(str(settings.paper_starting_balance)))
-        app.state.login_limiter = TokenBucket.per_minute(settings.login_attempts_per_minute)
+        app.state.login_limiter = LoginLimiter(settings.login_attempts_per_minute,
+                                               settings.login_attempts_global_per_minute)
         app.state.started = time.monotonic()
         app.state.ws_clients = 0
         try:
@@ -69,6 +72,14 @@ def create_app(settings: Settings | None = None, *,
     app = FastAPI(title="TraderView API", version=__version__, lifespan=lifespan,
                   docs_url=None if is_prod else "/api/docs",
                   openapi_url=None if is_prod else "/api/openapi.json", redoc_url=None)
+
+    @app.middleware("http")
+    async def same_origin_only(request: Request, call_next) -> Response:  # type: ignore[no-untyped-def]
+        reason = cross_origin_reason(request.method, request.headers, settings.extra_origins())
+        if reason is not None:
+            return JSONResponse({"detail": reason}, status_code=403)
+        response: Response = await call_next(request)
+        return response
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:  # type: ignore[no-untyped-def]

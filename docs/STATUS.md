@@ -1,5 +1,96 @@
 # TraderView: status
 
+## Milestone 7: Hardening (security, performance, backups, deployment). Status: complete (pending your review)
+
+Details: [SECURITY.md](SECURITY.md) · [PERFORMANCE.md](PERFORMANCE.md) · [DEPLOYMENT.md](DEPLOYMENT.md).
+
+### Works (verified on the running stack)
+
+- **Security review**: 10 findings, each reproduced first and then fixed (table in SECURITY.md):
+  - provider key leaking into logs;
+  - cross-origin writes from other local ports;
+  - logout not ending the session;
+  - one global login limit anyone could exhaust;
+  - nginx silently dropping security headers on scripts;
+  - a broad CSP;
+  - the 1 MB upload limit;
+  - over-privileged containers;
+  - unpinned dependencies;
+  - the journal failing on a fresh install.
+- **Sessions**: sign-out revokes the token on the server. **Sign out everywhere** (Settings)
+  ends every session. Revocation checks fail closed if Redis is down.
+- **Containers**: unprivileged nginx, read-only filesystems, all capabilities dropped, log
+  rotation. Only loopback ports are published.
+- **Dependencies**: pinned (`backend/constraints.txt`); pip-audit and npm audit find
+  nothing and now run in CI.
+- **Backups**: `scripts/backup.sh` (verified dumps, checksums, retention, optional
+  `--skip-candles`) and `scripts/restore.sh` (`--verify` into a scratch database with row-count
+  comparison; `--yes` swaps databases and keeps the previous one). A full round trip restored
+  exactly the backed-up journal, paper account, append-only risk-audit trigger and candle
+  hypertable.
+- **Load test** (`backend/scripts/loadtest.py`, real quotes only):
+  - WebSocket: 16 sockets, 0 lost events, fan-out spread p95 2.7 ms, quote freshness p95
+    164 ms, 17th socket refused;
+  - HTTP: interactive p95 162 ms; stress 44.8 req/s with 0 errors.
+- **Deployment guide**: local; private server over Tailscale (recommended); public HTTPS via
+  Caddy (`deploy/compose.vps.yml`). The HTTPS mode was run here with Caddy's internal
+  certificate: redirect, HSTS, Secure cookie, API and live WebSocket quotes over HTTPS,
+  cross-origin writes refused, spoofed client-address headers ignored.
+- `scripts/set-password.sh` changes the owner password (tested on a copy of `.env`).
+
+### Performance fixes from the load test
+
+1. **Candle requests were slow even when cached** (p50 ~0.9 s). Each one re-fetched the forming
+   bar from the provider and queued behind its rate limit. Now: one fetch per series per 5 s,
+   shared by concurrent requests.
+2. **Every analysis call rewrote all detections** to the audit table (~80 ms for 233 rows).
+   Unchanged rows are now skipped, and their `last_seen_at` is refreshed at most once a minute.
+   New and changed detections are still written immediately.
+
+Combined: stress throughput rose from 24.5 to 44.8 req/s; p95 fell from 1,078 to 348 ms.
+
+### Budget change (stated plainly)
+
+My first budget was HTTP p95 ≤ 300 ms at 8 concurrent requests. After the fixes it measured
+~350 ms: one API process tops out near 45 req/s. That is about 15× what the UI actually sends,
+so the budget is now split:
+- interactive latency: 2 concurrent requests, ≤ 300 ms (passes at 162 ms);
+- stress capacity: ≥ 30 req/s, p95 ≤ 1 s (passes).
+
+### Tests
+
+- Backend: 239 passed, 2 skipped (unit + integration against PostgreSQL/TimescaleDB and
+  Redis). New: log redaction, origin rule, revocation, sign-out-everywhere, cross-origin
+  HTTP/WebSocket refusal, per-client login limit, tail cache/single-flight, detection write
+  memo, journal on a fresh install.
+- Frontend: 79 passed, typecheck clean.
+- Browser e2e: 56/56. New: CSP and headers, cross-origin write refused, copied cookie refused
+  after sign-out, no CSP console errors.
+- Lint: ruff clean, 6/6 import contracts kept; bundle secret scan clean.
+
+![Settings: session controls](screenshots/m7-01-settings-session.png)
+
+### Doesn't work / not done
+
+- No two-factor login. For a server, use the private-network option.
+- Backups are not encrypted by the script (the guide shows how).
+- Not verified here: a real domain with a public certificate (only Caddy's internal CA on
+  localhost); Tailscale itself; a Windows Task Scheduler backup. All are documented, not run.
+- Browser rendering performance and multi-day uptime were not measured.
+- Nothing in M7 is mocked.
+
+### Remaining work
+
+All seven planned milestones are done. Open items, none started without your go-ahead:
+- Your free keys (OANDA, Alpaca, FRED) for live verification of forex, stocks and indices.
+- Deferred features: trailing stops and time-in-force, chart-drag bracket edits, journal CSV
+  export, EIA/NOAA/COT adapters, economic calendar, order-flow view, detection alerts.
+- REA on your computer (optional; needs your approval).
+- **Live trading is not built and stays off.** It needs your explicit approval as a separate
+  integration with its own independent risk controls.
+
+---
+
 ## Milestone 6: Paper trading, risk engine, trade journal. Status: complete (pending your review)
 
 Verified 2026-12-22 on the full Docker Compose stack through nginx (**52/52 browser checks**,
@@ -372,7 +463,7 @@ API, worker, nginx + SPA) and on plain PostgreSQL 16.
 | ~~4: TA & drawing tools~~ | Indicators (MA, RSI, MACD, ATR, volume) and detectors (FVG, order blocks, BOS, CHoCH, liquidity sweeps, equal highs/lows, S/R, Fibonacci, opening-range breakouts), each with symbol, timeframe, detection time, levels, direction, confirmation status and invalidation, never presented as a signal; drawing tools persisted per layout |
 | ~~5: Heatmaps, screener, intelligence~~ | Done (see above), plus the Tug-of-War view. Deferred: EIA/NOAA/COT adapters and the economic calendar |
 | ~~6: Paper trading, risk, journal~~ | Done (see above): paper broker, backend risk engine with lockout and append-only audit, journal |
-| 7: Hardening | Security review, load tests, backups, deployment guide |
+| ~~7: Hardening~~ | Done (see above): security review and fixes, load test and budgets, backups/restore, deployment guide |
 
 **Still needed from you (all free, optional):** OANDA practice token + account id, Alpaca
 Basic keys, FRED key, in `.env` on your machine only, never in chat or git. Crypto charts

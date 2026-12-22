@@ -3,20 +3,23 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** Milestone 6 complete:
-- **Paper trading** on live quotes: market, limit, stop and stop-limit orders with SL/TP
-  brackets (OCO), filled by the worker even with no browser open.
-- **Backend risk engine**: risk per trade, daily-loss lockout, exposure caps and max
-  positions. It is the only path to the paper broker, and every decision is in an
-  append-only audit log.
-- **Trade journal** with notes, tags, ratings, screenshots and performance statistics.
-- Open positions are drawn on charts and feed the Tug-of-War levels.
+**Status:** all seven milestones are complete. Milestone 7 hardened the stack:
+- **Security review** with 10 findings fixed: secrets redacted from logs, same-origin checks,
+  server-side sign-out and "Sign out everywhere", a per-client login limit, a strict CSP, and
+  unprivileged read-only containers.
+- **Backups**: verified dumps, plus a restore that can be test-run first.
+- **Load test** on real quotes, with performance budgets.
+- **Deployment guide**: local, private server, or public HTTPS.
 
+Milestone 6 added paper trading on live quotes (market/limit/stop/stop-limit with SL/TP),
+the backend risk engine (the only path to the paper broker, with an append-only audit log
+and a daily-loss lockout), and the trade journal.
 Milestone 5 added heatmaps, the screener, news, the cross-market confirmation engine and the
 Tug-of-War view. Earlier milestones provide charts, server-computed indicators and explained pattern detections.
 None of it is a trading signal. Crypto works with no keys (Coinbase, Kraken fallback); forex,
 US stocks/ETFs and FRED indices activate when you add free keys to `.env`.
-See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/SECURITY.md](docs/SECURITY.md) · [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ![Paper trading: ticket with every risk check](docs/screenshots/m6-01-paper-ticket.png)
 
@@ -35,6 +38,14 @@ open http://127.0.0.1:8080
 ```
 
 Everything binds to `127.0.0.1`. Market-data keys go in `.env` (server-side only).
+
+```bash
+./scripts/backup.sh                         # verified database backup -> backups/
+./scripts/restore.sh --verify backups/….dump   # test-restore; --yes to replace the live DB
+./scripts/set-password.sh                   # change the owner password
+```
+
+For a server (private network or HTTPS) see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ## Develop without Docker
 
@@ -59,6 +70,7 @@ cd frontend && npm test && npm run typecheck
 TV_LIVE_TESTS=1 TEST_DATABASE_URL=… TEST_REDIS_URL=… .venv/bin/pytest -k live   # real Coinbase/Kraken
 TV_URL=http://127.0.0.1:8080 TV_PASSWORD=… npm run e2e      # browser checks + screenshots (uses live crypto data)
 ./scripts/check-bundle-secrets.sh                           # after npm run build
+TV_URL=http://127.0.0.1:8080 TV_PASSWORD=… .venv/bin/python scripts/loadtest.py   # budgets (backend/)
 ```
 
 ## Layout
@@ -80,6 +92,8 @@ backend/app/
   execution/   paper fill rules (pure) + paper broker; asserts paper mode; reachable only via risk/
   risk/        risk rules, sizing, sessions, valuation (pure) + RiskEngine, the only order gate
   journal/     trade statistics (pure: expectancy, profit factor, R, drawdown)
+deploy/        Caddy HTTPS front + VPS compose override
+scripts/       init-env, set-password, backup, restore, bundle secret scan
 frontend/src/  React + TypeScript (Vite); charts/ uses Lightweight Charts 5.4 (Apache-2.0, attribution shown);
                heatmap/ screener/ tug/ hold the pure logic behind those views;
                paper/ holds the ticket, positions, equity curve and risk panels

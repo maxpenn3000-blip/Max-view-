@@ -129,3 +129,13 @@ def client(server):
         r = c.post("/api/auth/login", json={"password": PASSWORD})
         assert r.status_code == 200, r.text
         yield c
+
+
+@pytest.fixture(autouse=True)
+def _fresh_detection_memo():
+    """Tests truncate tables; the in-process 'already written' memo must not outlive them."""
+    from app.services.detections import forget_written
+
+    forget_written()
+    yield
+    forget_written()

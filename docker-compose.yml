@@ -2,8 +2,20 @@
 # Everything binds to 127.0.0.1 only: this is a private, single-user terminal.
 name: traderview
 
+x-logging: &logging
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }  # bounded logs; secrets are redacted in-app
+
+x-hardened: &hardened
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+
 x-backend: &backend
+  <<: [*logging, *hardened]
   build: ./backend
+  read_only: true            # the app writes nothing to disk; Postgres holds all state
+  tmpfs: [/tmp]
   env_file: .env
   environment:
     TV_DATABASE_URL: postgresql+asyncpg://traderview:${POSTGRES_PASSWORD}@db:5432/traderview
@@ -15,12 +27,15 @@ x-backend: &backend
 
 services:
   db:
+    <<: *logging
     image: timescale/timescaledb:2.24.0-pg16
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_USER: traderview
       POSTGRES_DB: traderview
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run scripts/init-env.sh first}
     volumes: [pgdata:/var/lib/postgresql/data]
+    # Loopback only, for local tools and tests. On a VPS remove this line (see docs/DEPLOYMENT.md).
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U traderview -d traderview"]
@@ -30,7 +45,9 @@ services:
     restart: unless-stopped
 
   redis:
+    <<: *logging
     image: redis:7-alpine
+    security_opt: ["no-new-privileges:true"]
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redisdata:/data]
     healthcheck:
@@ -56,10 +73,14 @@ services:
       api: { condition: service_healthy }  # api runs the migrations first
 
   web:
+    <<: [*logging, *hardened]
     build: ./frontend
+    read_only: true
+    tmpfs: [/tmp]
     depends_on:
       api: { condition: service_healthy }
-    ports: ["127.0.0.1:8080:80"]
+    # TV_BIND: 127.0.0.1 (default, this machine only) or e.g. your Tailscale address
+    ports: ["${TV_BIND:-127.0.0.1}:8080:8080"]
     restart: unless-stopped
 
 volumes:

@@ -513,10 +513,30 @@ await m.screenshot({ path: `${OUT}/m2-09-mobile-dashboard.png` });
 check("mobile layout renders", await m.getByRole("navigation", { name: "Main" }).isVisible());
 
 check("no browser console errors", consoleErrors.length === 0, consoleErrors.join(" | "));
+// ---- M7: hardening, checked in the real browser ----
+const docResp = await page.request.get(BASE + "/");
+const csp = docResp.headers()["content-security-policy"] ?? "";
+check("CSP sent and limits connections to this origin", /connect-src 'self'(;|$)/.test(csp), csp);
+check("security headers present", docResp.headers()["x-content-type-options"] === "nosniff" &&
+      docResp.headers()["x-frame-options"] === "DENY");
+// The UI's own writes (same origin) work under the CSP; a write claiming another origin is refused.
+const xo = await page.request.post(BASE + "/api/journal/notes", {
+  headers: { Origin: "http://evil.example", "Content-Type": "application/json" },
+  data: { title: "cross-origin", body: "x" } });
+check("cross-origin write refused even with the session cookie", xo.status() === 403, String(xo.status()));
 await page.getByRole("link", { name: "Settings" }).click();
-await page.getByRole("button", { name: "Sign out" }).click();
+const sessionCard = page.locator(".card", { hasText: "Sign out everywhere" });
+await sessionCard.scrollIntoViewIfNeeded();
+await sessionCard.screenshot({ path: `${OUT}/m7-01-settings-session.png` });
+const oldCookie = (await ctx.cookies()).find((c) => c.name === "tv_session");
+await page.getByRole("button", { name: "Sign out", exact: true }).click();
 await page.getByLabel("Owner password").waitFor({ timeout: 5000 });
 check("sign out returns to login", true);
+const replay = await (await import(process.env.PLAYWRIGHT_MODULE ?? "playwright")).request.newContext({
+  baseURL: BASE, extraHTTPHeaders: { Cookie: `tv_session=${oldCookie?.value}` } });
+check("sign out revokes the session server-side (a copied cookie is refused)",
+      (await replay.get("/api/paper/account")).status() === 401);
+await replay.dispose();
 
 await browser.close();
 const failed = results.filter((r) => !r.ok).length;

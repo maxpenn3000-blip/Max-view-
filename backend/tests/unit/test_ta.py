@@ -365,3 +365,50 @@ def test_detection_ids_are_unique_on_any_series(seed):
     a = analyze(cs, symbol="S", timeframe=TF, asset_class="crypto", modules=list(MODULES))
     ids = [d.id for d in a.detections]
     assert len(ids) == len(set(ids))
+
+
+# ---------------------------------------------------------------- audit write memo (M7)
+async def test_unchanged_detections_are_not_rewritten_on_every_poll(monkeypatch) -> None:
+    """Load test finding: each chart poll rewrote every detection (~80 ms for 233 rows)."""
+    from datetime import UTC, datetime
+
+    from app.services import detections as mod
+    from app.ta.model import Detection
+
+    executed: list[int] = []
+
+    class FakeDB:
+        async def __aenter__(self):  # type: ignore[no-untyped-def]
+            return self
+
+        async def __aexit__(self, *a):  # type: ignore[no-untyped-def]
+            return None
+
+        async def execute(self, stmt):  # type: ignore[no-untyped-def]
+            executed.append(len(stmt.compile().params))
+
+        async def commit(self):  # type: ignore[no-untyped-def]
+            return None
+
+    mod.forget_written()
+    clock = [1000.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    t = datetime(2026, 12, 22, 12, tzinfo=UTC)
+    base = dict(symbol="BTC/USD", timeframe="15m", kind="fair_value_gap", direction="bullish",
+                formed_at=t, detected_at=t, bar_range=(t, t), status="confirmed",
+                levels={"top": "2", "bottom": "1"},
+                invalidation="close below 1", invalidation_level="1", explanation="gap",
+                params={}, history=[])
+    d1 = Detection(id="a", **base)
+    d2 = Detection(id="b", **base)
+    rec = lambda ds: mod.record_detections(lambda: FakeDB(), 1, ds,  # noqa: E731
+                                           source="coinbase", feed_class="realtime")
+    assert await rec([d1, d2]) == 2 and len(executed) == 1  # first sighting: written
+    assert await rec([d1, d2]) == 2 and len(executed) == 1  # unchanged: skipped
+    changed = Detection(id="b", **{**base, "status": "mitigated"})
+    await rec([d1, changed])
+    assert len(executed) == 2  # a status change is written at once
+    clock[0] += mod.TOUCH_SECONDS
+    await rec([d1, changed])
+    assert len(executed) == 3  # last_seen_at refreshed after the touch interval
+    mod.forget_written()

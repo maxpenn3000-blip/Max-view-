@@ -1,0 +1,9 @@
+# HTTPS front for a VPS: certificates are obtained and renewed automatically.
+# TV_DOMAIN must point (DNS A/AAAA record) at the server. Used by deploy/compose.vps.yml.
+{$TV_DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	# Caddy sets X-Forwarded-For to the real client address and ignores any value the client
+	# sent, so nginx/the API can rate-limit logins per client. WebSockets pass through.
+	reverse_proxy web:8080
+}

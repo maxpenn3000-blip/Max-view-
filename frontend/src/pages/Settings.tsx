@@ -6,8 +6,8 @@ export function Settings({ onLogout }: { onLogout: () => void }) {
   const qc = useQueryClient();
   const { data } = useQuery({ queryKey: ["providers"], queryFn: () => api<Provider[]>("/api/providers") });
 
-  async function logout() {
-    await api("/api/auth/logout", { method: "POST" });
+  async function logout(everywhere = false) {
+    await api(everywhere ? "/api/auth/logout-all" : "/api/auth/logout", { method: "POST" });
     qc.clear();
     onLogout();
   }
@@ -45,7 +45,12 @@ export function Settings({ onLogout }: { onLogout: () => void }) {
       </div>
       <div className="card">
         <div className="card-head"><h2>Session</h2></div>
-        <button className="secondary" onClick={logout}>Sign out</button>
+        <p className="small muted">Signing out revokes this session on the server, so a copied cookie stops
+          working. "Sign out everywhere" revokes every session on every device.</p>
+        <div className="inline-form">
+          <button className="secondary" onClick={() => logout()}>Sign out</button>
+          <button className="secondary" onClick={() => logout(true)}>Sign out everywhere</button>
+        </div>
       </div>
     </section>
   );
