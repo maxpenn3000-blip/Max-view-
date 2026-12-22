@@ -251,3 +251,191 @@ export interface NewsSource {
   id: string; name: string; kind: "api" | "rss"; enabled: boolean; reason: string | null; url: string | null;
   last_poll: { polled_at: string; ok: boolean; error: string | null; fetched: number; inserted: number } | null;
 }
+
+// ---------------------------------------------------------------- paper trading (M6)
+export type Dec = string; // decimals travel as strings: never rounded by JSON
+export type OrderSide = "buy" | "sell";
+export type OrderType = "market" | "limit" | "stop" | "stop_limit";
+
+export interface RiskCheck {
+  name: string;
+  passed: boolean;
+  message: string;
+  value: string | null;
+  limit: string | null;
+}
+
+export interface PaperOrder {
+  id: string;
+  symbol: string;
+  side: OrderSide;
+  type: OrderType;
+  role: "entry" | "stop_loss" | "take_profit" | "close";
+  qty: Dec;
+  limit_price: Dec | null;
+  stop_price: Dec | null;
+  armed: boolean;
+  stop_loss: Dec | null;
+  take_profit: Dec | null;
+  position_id: string | null;
+  status: "working" | "filled" | "cancelled" | "rejected";
+  reason: string | null;
+  detection_id: string | null;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+  filled_at: string | null;
+}
+
+export interface PaperPosition {
+  id: string;
+  symbol: string;
+  asset_class: string;
+  side: "long" | "short";
+  qty: Dec;
+  initial_qty: Dec;
+  entry_price: Dec;
+  avg_exit: Dec | null;
+  multiplier: Dec;
+  currency: string;
+  initial_stop: Dec | null;
+  initial_risk: Dec | null;
+  realized_pnl: Dec;
+  fees: Dec;
+  net_pnl: Dec;
+  r_multiple: Dec | null;
+  status: "open" | "closed";
+  opened_at: string;
+  closed_at: string | null;
+  detection_id: string | null;
+  note: string | null;
+  // live (open positions in the account payload only)
+  mark?: Dec;
+  mark_at?: string;
+  mark_source?: string;
+  mark_stale?: boolean;
+  fx?: Dec;
+  fx_basis?: "live" | "entry";
+  unrealized?: Dec;
+  notional?: Dec;
+  open_r?: Dec | null;
+  stop_loss?: Dec | null;
+  stop_loss_order?: string | null;
+  take_profit?: Dec | null;
+  take_profit_order?: string | null;
+}
+
+export interface RiskSettingsValues {
+  max_risk_per_trade_pct: Dec;
+  max_daily_loss_pct: Dec;
+  max_open_positions: number;
+  require_stop_loss: boolean;
+  max_exposure_pct: Record<string, Dec>;
+  allow_delayed_quotes: boolean;
+  max_quote_age_seconds: number;
+  slippage_bps: Dec;
+  model_spread_bps: Dec;
+  fee_bps: Dec;
+  session_reset: string;
+  session_timezone: string;
+}
+
+export interface RiskSettingsPayload {
+  values: RiskSettingsValues;
+  pending: Partial<RiskSettingsValues> | null;
+  pending_from: string | null;
+  defaults: RiskSettingsValues;
+}
+
+export interface PaperAccountPayload {
+  execution: { mode: "paper"; live_trading_available: false };
+  account: { id: number; currency: string; starting_balance: Dec; cash: Dec; unrealized: Dec;
+             equity: Dec; created_at: string };
+  valuation_note: string | null;
+  stale_marks: string[];
+  exposure: Record<string, Dec>;
+  open_count: number;
+  session: { start: string; end: string; start_equity: Dec; recorded: boolean; loss: Dec;
+             loss_limit: Dec; realized: Dec };
+  lockout: { reason: "daily_loss" | "self"; message: string; created_at: string; until: string } | null;
+  settings: RiskSettingsPayload;
+  positions: PaperPosition[];
+}
+
+export interface OrderResult {
+  ok: boolean;
+  message: string;
+  checks: RiskCheck[];
+  duplicate: boolean;
+  order: PaperOrder | null;
+  position: PaperPosition | null;
+}
+
+export interface PaperFill {
+  id: number;
+  order_id: string;
+  position_id: string;
+  symbol: string;
+  side: OrderSide;
+  qty: Dec;
+  price: Dec;
+  fee: Dec;
+  fx_rate: Dec;
+  realized_pnl: Dec | null;
+  ts: string;
+  basis: "quoted" | "modelled";
+  slippage_bps: Dec;
+  quote: { bid: Dec | null; ask: Dec | null; last: Dec | null; source: string;
+           feed_class: string; as_of: string };
+}
+
+export interface RiskEventRow {
+  id: number;
+  ts: string;
+  kind: string;
+  accepted: boolean | null;
+  symbol: string | null;
+  order_id: string | null;
+  message: string;
+  checks: RiskCheck[];
+  detail: Record<string, unknown>;
+}
+
+export interface EquityPoint { ts: string; equity: Dec; cash: Dec; unrealized: Dec; stale_marks: number }
+
+export interface PaperStats {
+  trades: number; wins: number; losses: number; breakeven: number;
+  win_rate: Dec | null; net_pnl: Dec; gross_profit: Dec; gross_loss: Dec;
+  avg_win: Dec | null; avg_loss: Dec | null; expectancy: Dec | null; profit_factor: Dec | null;
+  avg_r: Dec | null; r_trades: number; largest_win: Dec | null; largest_loss: Dec | null;
+  max_drawdown: Dec; max_drawdown_pct: Dec | null; longest_losing_streak: number;
+}
+
+export interface SizeSuggestion {
+  qty: Dec; risk_budget: Dec; risk_at_qty: Dec; per_unit_risk: Dec; notional: Dec; note: string;
+  entry: Dec; risk_pct: Dec; equity: Dec; fx: Dec; multiplier: Dec; qty_step: Dec;
+}
+
+export interface JournalImage { id: string; size: number; content_type: string; caption: string | null;
+  created_at?: string; url: string }
+
+export interface JournalEntry {
+  id: number;
+  position_id: string | null;
+  title: string;
+  body: string;
+  setup: string | null;
+  tags: string[];
+  rating: number | null;
+  created_at: string;
+  updated_at: string;
+  images: JournalImage[];
+}
+
+export interface JournalPayload {
+  trades: { position: PaperPosition; entry: JournalEntry | null }[];
+  notes: JournalEntry[];
+}
+
+export interface GroupStats { group: string; trades: number; win_rate: Dec | null; net_pnl: Dec;
+  expectancy: Dec | null; profit_factor: Dec | null; avg_r: Dec | null; best: Dec | null }

@@ -23,6 +23,8 @@ interface Props {
   quote: QuoteEvent | null;
   levels: Levels;
   onLevels: (l: Levels) => void;
+  /** Set when the levels come from an open paper position: shown read-only. */
+  levelsSource?: string | null;
 }
 
 const num = (s: string | null | undefined) => (s === null || s === undefined || s === "" ? null : Number(s));
@@ -30,7 +32,7 @@ const reducedMotion = () =>
   typeof window !== "undefined" && typeof window.matchMedia === "function"
   && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function TugOfWar({ symbol, step, data, quote, levels, onLevels }: Props) {
+export function TugOfWar({ symbol, step, data, quote, levels, onLevels, levelsSource = null }: Props) {
   const [now, setNow] = useState(() => Date.now() / 1000);
   const [ticks, setTicks] = useState<Tick[]>([]);
   const [trail, setTrail] = useState<{ price: number; x: number }[]>([]);
@@ -315,12 +317,14 @@ export function TugOfWar({ symbol, step, data, quote, levels, onLevels }: Props)
           {quote && quote.feed_class !== "realtime" && <b className="warn"> Not real-time.</b>}
         </span>
         <form className="tug-levels" onSubmit={(e) => e.preventDefault()} aria-label="Trade levels"
-              title="Manual levels for now; paper-trade positions arrive in Milestone 6">
+              title={levelsSource ? "Levels of your open paper position (edit them on the Paper Trading page)"
+                : "Manual levels; an open paper position on this symbol replaces them"}>
+          {levelsSource && <span className="tag" data-testid="levels-source">{levelsSource}</span>}
           {(["entry", "stop", "target"] as const).map((k) => {
             const name = k === "entry" ? "Entry" : k === "stop" ? "Stop-loss" : "Take-profit";
             return (
               <label key={k}>{k === "entry" ? "Entry" : k === "stop" ? "SL" : "TP"}{" "}
-                <input type="number" step="any" aria-label={name} value={levels[k] ?? ""}
+                <input type="number" step="any" aria-label={name} value={levels[k] ?? ""} readOnly={!!levelsSource}
                        onChange={(e) => onLevels({ ...levels, [k]: e.target.value === "" ? null : Number(e.target.value) })} />
               </label>
             );

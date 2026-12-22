@@ -1,5 +1,6 @@
 import type { AnalysisConf, AnalysisModule, AnalysisPayload, Detection } from "../api/types";
 import { ANALYSIS_MODULES } from "../api/types";
+import { Link } from "react-router-dom";
 import { ConfirmationView, RelatedMarkets } from "./ConfirmationView";
 import { fmtPrice } from "./data";
 import { shortKind, statusAt } from "./geometry";
@@ -112,6 +113,7 @@ export function AnalysisPanel({ conf, onConf, data, detections, asOf, loading, e
                   <p className="muted">Parameters: {Object.entries(d.params).map(([k, v]) => `${k}=${String(v)}`).join(", ")}</p>
                   <p className="muted">{d.disclaimer}</p>
                   <ConfirmationView det={d} />
+                  <PlanTrade det={d} />
                 </div>
               )}
             </li>
@@ -120,5 +122,28 @@ export function AnalysisPanel({ conf, onConf, data, detections, asOf, loading, e
       </ol>
       {data?.notes?.map((n) => <p key={n} className="muted small">{n}</p>)}
     </aside>
+  );
+}
+
+/** Opens the paper ticket prefilled from a detection: direction, and the invalidation level as
+ * the stop. Nothing is submitted; the risk engine still checks everything. */
+export function planTradeHref(d: Detection): string | null {
+  if (d.direction === "neutral" || d.status === "invalidated") return null;
+  const qs = new URLSearchParams({
+    symbol: d.symbol, side: d.direction === "bullish" ? "buy" : "sell", detection: d.id,
+    note: `${shortKind(d.kind)} ${d.timeframe} (${d.direction})`,
+  });
+  if (d.invalidation_level) qs.set("sl", d.invalidation_level);
+  return `/paper?${qs}`;
+}
+
+function PlanTrade({ det }: { det: Detection }) {
+  const href = planTradeHref(det);
+  if (!href) return null;
+  return (
+    <p className="small">
+      <Link to={href} data-testid="plan-trade">Plan a paper trade from this detection →</Link>{" "}
+      <span className="muted">prefills side and the invalidation level as stop-loss; you choose the size</span>
+    </p>
   );
 }

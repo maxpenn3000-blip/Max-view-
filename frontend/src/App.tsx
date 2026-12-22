@@ -6,9 +6,11 @@ import { useEventStream } from "./hooks/useEventStream";
 import { Charts } from "./pages/Charts";
 import { Dashboard } from "./pages/Dashboard";
 import { Heatmaps } from "./pages/Heatmaps";
+import { Journal } from "./pages/Journal";
 import { Login } from "./pages/Login";
 import { Markets } from "./pages/Markets";
 import { News } from "./pages/News";
+import { Paper } from "./pages/Paper";
 import { Placeholder } from "./pages/Placeholder";
 import { Screener } from "./pages/Screener";
 import { Settings } from "./pages/Settings";
@@ -37,14 +39,8 @@ export function App() {
         <Route path="/heatmaps" element={<Heatmaps />} />
         <Route path="/screener" element={<Screener />} />
         <Route path="/news" element={<News />} />
-        <Route path="/paper" element={<Placeholder title="Paper Trading" milestone="Milestone 6" items={[
-          "Market, limit and stop orders with stop-loss / take-profit, filled from real quotes",
-          "Server-side risk engine with daily-loss lockout; P&L, equity curve, statistics",
-          "Paper only: no live broker exists in this codebase",
-        ]} />} />
-        <Route path="/journal" element={<Placeholder title="Trade Journal" milestone="Milestone 6" items={[
-          "Notes, tags and screenshots for every paper trade; performance review",
-        ]} />} />
+        <Route path="/paper" element={<Paper />} />
+        <Route path="/journal" element={<Journal />} />
         <Route path="/settings" element={<Settings onLogout={refreshAuth} />} />
         <Route path="*" element={<Placeholder title="Not found" milestone="—" items={[]} />} />
       </Routes>

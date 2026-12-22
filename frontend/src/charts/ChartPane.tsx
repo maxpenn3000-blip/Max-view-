@@ -19,6 +19,7 @@ import type {
 } from "../api/types";
 import { DEFAULT_ANALYSIS, TIMEFRAMES } from "../api/types";
 import { FeedBadge } from "../components/FeedBadge";
+import { usePaperAccount } from "../paper/usePaper";
 import { useQuote } from "../realtime/useQuote";
 import { TugOfWar } from "../tug/TugOfWar";
 import { AnalysisPanel } from "./AnalysisPanel";
@@ -78,6 +79,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
   const shownBars = useRef<{ time: number; value: number }[]>([]);
   const alertLines = useRef<IPriceLine[]>([]);
   const liveLine = useRef<IPriceLine | null>(null);
+  const posLines = useRef<IPriceLine[]>([]);
   // Latest values for chart event handlers, which are subscribed once.
   const live = useRef({ replay, tool, draft, pane, onChange, times: [] as number[], step });
   live.current = { replay, tool, draft, pane, onChange, times: live.current.times, step };
@@ -97,6 +99,12 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
   });
   const myAlerts = useMemo(
     () => (alerts.data ?? []).filter((a) => a.symbol === symbol), [alerts.data, symbol]);
+  // Open paper position on this symbol: its entry/stop/target are drawn on the chart and
+  // drive the Tug-of-War pins.
+  const paperAcct = usePaperAccount(10_000);
+  const paperPos = useMemo(
+    () => paperAcct.data?.positions.find((p) => p.symbol === symbol) ?? null,
+    [paperAcct.data, symbol]);
 
   // Analysis (detections + indicators) is computed server-side on closed bars only.
   const modules = aconf.enabled ? aconf.modules.join(",") : "";
@@ -132,6 +140,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       vol.current = null;
       indSeries.current = new Map();
       alertLines.current = [];
+      posLines.current = [];
       liveLine.current = null;
     };
   }, []);
@@ -300,6 +309,22 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       axisLabelVisible: true, title: `alert ${a.direction === "above" ? "↑" : "↓"}`,
     }));
   }, [myAlerts, replay, kind, symbol]);
+
+  useEffect(() => {
+    const s = main.current;
+    if (!s) return;
+    for (const l of posLines.current) s.removePriceLine(l);
+    posLines.current = [];
+    if (replay || !paperPos) return;
+    const label = `paper ${paperPos.side}`;
+    const mk = (price: string | null | undefined, color: string, style: LineStyle, title: string) => {
+      if (price) posLines.current.push(s.createPriceLine({
+        price: Number(price), color, lineStyle: style, lineWidth: 1, axisLabelVisible: true, title }));
+    };
+    mk(paperPos.entry_price, "#9aa7b8", LineStyle.Solid, `${label} entry`);
+    mk(paperPos.stop_loss, "#eb6263", LineStyle.Dashed, "SL");
+    mk(paperPos.take_profit, "#519ced", LineStyle.Dashed, "TP");
+  }, [paperPos, replay, kind, symbol]);
 
   const livePrice = quote?.last ?? (quote?.bid && quote?.ask
     ? String((Number(quote.bid) + Number(quote.ask)) / 2) : null);
@@ -559,8 +584,14 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
       <div className="pane-body">
         <div className={`chart-col ${tug ? "tug-mode" : ""}`}>
           {tug && (
-            <TugOfWar symbol={symbol} step={step} data={data} quote={quote} levels={pane.levels ?? {}}
-                      onLevels={(levels) => onChange({ ...pane, levels })} />
+            <TugOfWar symbol={symbol} step={step} data={data} quote={quote}
+                      levels={paperPos ? {
+                        entry: Number(paperPos.entry_price),
+                        stop: paperPos.stop_loss ? Number(paperPos.stop_loss) : null,
+                        target: paperPos.take_profit ? Number(paperPos.take_profit) : null,
+                      } : pane.levels ?? {}}
+                      levelsSource={paperPos ? `paper ${paperPos.side} ${Number(paperPos.qty)}` : null}
+                      onLevels={(levels) => { if (!paperPos) onChange({ ...pane, levels }); }} />
           )}
           <div ref={host} className={`chart-host ${tool ? "drawing" : ""}`} />
           {canAnalyse && (
