@@ -391,3 +391,11 @@ button.danger { background: #b5394c; color: #fff; }
 .note-item .row-actions { margin-left: auto; }
 .note-body { white-space: pre-wrap; margin: 4px 0 0; font-size: 13px; }
 .paper-pos-note { font-size: 11px; fill: var(--muted); }
+
+/* trailing stop input */
+.stop-input-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.seg.mini button { padding: 1px 8px; font-size: 11px; }
+.trail-row { display: flex; gap: 6px; }
+.trail-row input { flex: 1; min-width: 0; }
+.trail-row select { width: auto; }
+.tag.trail { color: var(--accent); border-color: #24406f; }

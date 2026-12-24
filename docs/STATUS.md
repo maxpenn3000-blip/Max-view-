@@ -1,5 +1,67 @@
 # TraderView: status
 
+## Deferred features, part 1: trailing stops. Status: complete (pending your review)
+
+### Works (verified live on real BTC/USD quotes)
+
+- **Trailing stop-loss** set on the ticket (Stop-loss → *Trailing*, a price distance or a %) or
+  on an open position (Edit).
+  - A long's stop follows the **highest bid** and a short's the **lowest ask** at that
+    distance. It **only ever tightens**, then fills like any stop.
+  - It moves only on quotes that could fill an order (real-time, fresh). Delayed, simulated
+    or stale quotes never move it.
+- **Risk checks, enforced by the backend.**
+  - At entry, the stop is checked like a fixed stop at the trail distance from the expected
+    fill (slippage included), and sizing uses the same starting stop.
+  - After the fill it starts from the actual fill price; R is measured from that start.
+  - On an open position, a new trail starts from the current bid/ask and is checked like any
+    new stop (a wider risk is refused).
+  - Re-sending the same trail, e.g. when only the target is edited, keeps the stop where it
+    is, so it can't be loosened by accident.
+- **Audit.**
+  - The order row always holds the current stop and the best price.
+  - Stop moves go to the risk log at most once a minute per order, with from → to, the
+    number of moves and the quote.
+  - The fill records the trail, the best price and the quote it filled on.
+- **The worker runs it with no browser open.** A new best price is applied at once, and the
+  worker's in-memory copy is refreshed, so a later cross of the raised stop is never missed.
+- **Live run** (0.03% trail, deliberately tight): entry 48,676.22. The stop rose from 48,661.62
+  to 48,694.19 (0.03% under a best bid of 48,708.80) and filled 41 s later at 48,684.16 on a real
+  Coinbase quote: a small profit locked in.
+- **UI:** "trails 1%" tags on the position and its working stop-loss; "Trail SL" line on the
+  chart; the ticket explains where the stop starts.
+
+![Trailing stop on the ticket, position and working orders](screenshots/f1-01-trailing-stop.png)
+
+![Trailing stop on the chart](screenshots/f1-02-trailing-stop-chart.png)
+
+### Tests
+
+- Backend: 249 passed, 2 skipped. New:
+  - unit and hypothesis properties: the stop never loosens and never crosses the price that
+    moved it;
+  - 7 integration tests: follow-then-fill, no move on delayed/simulated/stale quotes, entry
+    risk checks, sizing, converting an open position and back, live quote required, worker
+    sync.
+- I removed the worker's trail pre-check and the keep-the-trail rule one at a time: each
+  removal is caught by a test.
+- Frontend: 82 passed. Browser e2e: 61/61 (5 new trailing checks).
+- One existing test pinned the migration version by name; it now reads the head from Alembic.
+- Migration `0006_trailing_stops` adds three nullable columns with database constraints.
+
+### Doesn't work / not done
+
+- Trailing works for protective stop-losses only, not for trailing *entry* orders.
+- No activation price: the trail starts moving at once.
+- Forex/stock trailing stops use the same tested code but weren't run live (they need your keys).
+
+### Remaining deferred features
+
+Time-in-force (GTC/day), dragging bracket lines on the chart, journal CSV export, EIA/NOAA/COT
+adapters, economic calendar, order-flow view, detection alerts.
+
+---
+
 ## Milestone 7: Hardening (security, performance, backups, deployment). Status: complete (pending your review)
 
 Details: [SECURITY.md](SECURITY.md) · [PERFORMANCE.md](PERFORMANCE.md) · [DEPLOYMENT.md](DEPLOYMENT.md).
@@ -83,7 +145,7 @@ so the budget is now split:
 
 All seven planned milestones are done. Open items, none started without your go-ahead:
 - Your free keys (OANDA, Alpaca, FRED) for live verification of forex, stocks and indices.
-- Deferred features: trailing stops and time-in-force, chart-drag bracket edits, journal CSV
+- Deferred features (trailing stops now done): time-in-force, chart-drag bracket edits, journal CSV
   export, EIA/NOAA/COT adapters, economic calendar, order-flow view, detection alerts.
 - REA on your computer (optional; needs your approval).
 - **Live trading is not built and stays off.** It needs your explicit approval as a separate

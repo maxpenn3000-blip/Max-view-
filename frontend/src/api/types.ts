@@ -277,6 +277,8 @@ export interface PaperOrder {
   armed: boolean;
   stop_loss: Dec | null;
   take_profit: Dec | null;
+  /** Trailing stop: on a stop-loss its own trail; on an entry, the trail its stop-loss gets. */
+  trailing: TrailingStop | null;
   position_id: string | null;
   status: "working" | "filled" | "cancelled" | "rejected";
   reason: string | null;
@@ -321,6 +323,7 @@ export interface PaperPosition {
   open_r?: Dec | null;
   stop_loss?: Dec | null;
   stop_loss_order?: string | null;
+  trailing_stop?: TrailingStop | null;
   take_profit?: Dec | null;
   take_profit_order?: string | null;
 }
@@ -411,9 +414,16 @@ export interface PaperStats {
   max_drawdown: Dec; max_drawdown_pct: Dec | null; longest_losing_streak: number;
 }
 
+export interface TrailingStop {
+  kind: "amount" | "percent";
+  value: Dec;
+  /** Best exit price seen since the trail started (highest bid long / lowest ask short). */
+  best_price: Dec | null;
+}
+
 export interface SizeSuggestion {
   qty: Dec; risk_budget: Dec; risk_at_qty: Dec; per_unit_risk: Dec; notional: Dec; note: string;
-  entry: Dec; risk_pct: Dec; equity: Dec; fx: Dec; multiplier: Dec; qty_step: Dec;
+  entry: Dec; stop: Dec; risk_pct: Dec; equity: Dec; fx: Dec; multiplier: Dec; qty_step: Dec;
 }
 
 export interface JournalImage { id: string; size: number; content_type: string; caption: string | null;

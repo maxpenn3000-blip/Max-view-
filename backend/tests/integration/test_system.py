@@ -56,7 +56,15 @@ def test_status_shows_every_component_healthy(client):
             break
         time.sleep(0.3)
     assert s["api"]["ok"]
-    assert s["database"]["ok"] and s["database"]["migration"] == "0005_paper_trading"
+    from pathlib import Path
+
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(Path(__file__).parents[2] / "migrations"))
+    head = ScriptDirectory.from_config(cfg).get_current_head()
+    assert s["database"]["ok"] and s["database"]["migration"] == head == "0006_trailing_stops"
     assert s["database"]["instruments"] == 66
     assert s["redis"]["ok"]
     assert s["worker"]["ok"] and s["worker"]["last_heartbeat_age_s"] < 5

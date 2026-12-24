@@ -5,6 +5,7 @@ import { api } from "../api/client";
 import type { OrderResult, PaperOrder, PaperPosition } from "../api/types";
 import { fmtPrice } from "../charts/data";
 import { Checks } from "./Checks";
+import { StopInput, type StopMode, type TrailKind, trailBody, trailText } from "./Trail";
 import { money, num, signClass } from "./usePaper";
 
 const ago = (iso: string) => {
@@ -16,6 +17,9 @@ function PositionRow({ p }: { p: PaperPosition }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"view" | "edit" | "close">("view");
   const [sl, setSl] = useState(p.stop_loss ?? "");
+  const [stopMode, setStopMode] = useState<StopMode>(p.trailing_stop ? "trailing" : "fixed");
+  const [trailKind, setTrailKind] = useState<TrailKind>(p.trailing_stop?.kind ?? "amount");
+  const [trailValue, setTrailValue] = useState(p.trailing_stop ? String(Number(p.trailing_stop.value)) : "");
   const [tp, setTp] = useState(p.take_profit ?? "");
   const [part, setPart] = useState("");
   const [result, setResult] = useState<OrderResult | null>(null);
@@ -33,7 +37,10 @@ function PositionRow({ p }: { p: PaperPosition }) {
   const modify = useMutation({
     mutationFn: () => api<OrderResult>(`/api/paper/positions/${p.id}`, {
       method: "PATCH",
-      body: JSON.stringify({ stop_loss: sl.trim() || null, take_profit: tp.trim() || null }),
+      // Re-sending the trail the stop already has keeps it where it is (the server decides).
+      body: JSON.stringify(stopMode === "trailing"
+        ? { trailing_stop: trailBody(trailKind, trailValue), take_profit: tp.trim() || null }
+        : { stop_loss: sl.trim() || null, take_profit: tp.trim() || null }),
     }),
     onSuccess: done,
   });
@@ -49,7 +56,12 @@ function PositionRow({ p }: { p: PaperPosition }) {
         </td>
         <td className={`num ${signClass(p.unrealized)}`}>{money(p.unrealized, true)}
           {p.open_r != null && <span className="muted small"> {Number(p.open_r) > 0 ? "+" : ""}{p.open_r}R</span>}</td>
-        <td className="num">{p.stop_loss ? fmtPrice(p.stop_loss) : <span className="warn-text">none</span>}</td>
+        <td className="num">{p.stop_loss ? fmtPrice(p.stop_loss) : <span className="warn-text">none</span>}
+          {p.trailing_stop && (
+            <span className="tag trail" data-testid="trail-tag"
+                  title={`Best ${p.side === "long" ? "bid" : "ask"} so far: ${fmtPrice(p.trailing_stop.best_price)}`}>
+              {trailText(p.trailing_stop)}</span>
+          )}</td>
         <td className="num">{p.take_profit ? fmtPrice(p.take_profit) : "—"}</td>
         <td className="row-actions">
           <button className="secondary sm" onClick={() => setMode(mode === "edit" ? "view" : "edit")}>Edit</button>
@@ -60,10 +72,12 @@ function PositionRow({ p }: { p: PaperPosition }) {
         <tr className="row-editor"><td colSpan={9}>
           {mode === "edit" ? (
             <form className="inline-form" onSubmit={(e) => { e.preventDefault(); modify.mutate(); }}>
-              <label>Stop-loss <input aria-label={`Stop-loss for ${p.symbol}`} value={sl} onChange={(e) => setSl(e.target.value)} /></label>
+              <StopInput id={`Stop-loss for ${p.symbol}`} mode={stopMode} onMode={setStopMode} fixed={sl} onFixed={setSl}
+                         kind={trailKind} onKind={setTrailKind} value={trailValue} onValue={setTrailValue} />
               <label>Take-profit <input aria-label={`Take-profit for ${p.symbol}`} value={tp} onChange={(e) => setTp(e.target.value)} /></label>
               <button className="sm" disabled={modify.isPending}>Save levels</button>
-              <span className="muted small">Widening a stop is re-checked against your risk limit.</span>
+              <span className="muted small">Widening a stop is re-checked against your risk limit. A new
+                trailing stop starts from the current {p.side === "long" ? "bid" : "ask"} and only tightens.</span>
             </form>
           ) : (
             <div className="inline-form">
@@ -127,7 +141,8 @@ export function WorkingOrders() {
         <tbody>{rows.map((o) => (
           <tr key={o.id} data-order-role={o.role}>
             <td>{o.symbol}</td><td>{ROLE[o.role]}</td><td>{o.side}</td>
-            <td>{o.type.replace("_", "-")}{o.armed && <span className="tag">armed</span>}</td>
+            <td>{o.type.replace("_", "-")}{o.armed && <span className="tag">armed</span>}
+              {o.trailing && <span className="tag trail">{trailText(o.trailing)}</span>}</td>
             <td className="num">{num(o.qty)}</td><td className="num">{fmtPrice(o.stop_price)}</td>
             <td className="num">{fmtPrice(o.limit_price)}</td>
             <td className="small muted">{new Date(o.created_at).toLocaleString()}</td>

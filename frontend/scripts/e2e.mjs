@@ -403,7 +403,7 @@ const ticket = page.getByLabel("Order ticket");
 await ticket.getByTestId("ticket-quote").getByText(/^Bid/).waitFor({ timeout: 30000 });
 let ask = Number((await lastQ()).ask);
 // 1) a stop-loss above the entry of a buy is refused, with every check listed
-await ticket.getByLabel("Stop-loss").fill(px(ask * 1.01));
+await ticket.getByLabel("Stop-loss", { exact: true }).fill(px(ask * 1.01));
 await ticket.getByLabel("Quantity").fill("0.1");
 await ticket.locator("button.submit").click();
 const decision = ticket.getByTestId("order-decision");
@@ -414,7 +414,7 @@ check("ticket: server rejects a buy with its stop-loss above the entry and lists
       `${((await decision.textContent()) ?? "").slice(0, 120)} · ${await decision.locator("li").count()} checks`);
 // 2) size from the stop-loss at 0.5% risk, then submit a market bracket
 ask = Number((await lastQ()).ask);
-await ticket.getByLabel("Stop-loss").fill(px(ask * 0.99));
+await ticket.getByLabel("Stop-loss", { exact: true }).fill(px(ask * 0.99));
 await ticket.getByLabel("Take-profit").fill(px(ask * 1.02));
 await ticket.getByLabel("Risk percent").fill("0.5");
 await ticket.getByRole("button", { name: "Size from stop-loss" }).click();
@@ -432,7 +432,7 @@ await page.screenshot({ path: `${OUT}/m6-01-paper-ticket.png`, fullPage: true })
 ask = Number((await lastQ()).ask);
 await ticket.getByRole("button", { name: "Limit", exact: true }).click();
 await ticket.getByLabel("Limit price").fill(px(ask * 0.95));
-await ticket.getByLabel("Stop-loss").fill(px(ask * 0.94));
+await ticket.getByLabel("Stop-loss", { exact: true }).fill(px(ask * 0.94));
 await ticket.getByLabel("Take-profit").fill("");
 await ticket.getByLabel("Quantity").fill("0.1");
 await ticket.getByLabel("Order note").fill("e2e: resting limit");
@@ -503,6 +503,52 @@ check("journal saves notes, setup, tags and rating against the closed trade; sta
       /1/.test(jstats) && (await trades.getByText("e2e").count()) >= 1, jstats.slice(0, 80));
 await page.evaluate(() => window.scrollTo(0, 0));
 await page.screenshot({ path: `${OUT}/m6-05-journal.png`, fullPage: true });
+
+// ------------------------------------------------------------------ Deferred features: trailing stops
+await page.getByRole("link", { name: "Paper Trading" }).click();
+await ticket.getByTestId("ticket-quote").getByText(/^Bid/).waitFor({ timeout: 30000 });
+await ticket.getByRole("group", { name: "Stop-loss stop type" }).getByRole("button", { name: "Trailing" }).click();
+await ticket.getByLabel("Stop-loss trail distance").fill("1");
+await ticket.getByLabel("Stop-loss trail unit").selectOption("percent");
+await ticket.getByLabel("Risk percent").fill("0.25");
+await ticket.getByRole("button", { name: "Size from stop-loss" }).click();
+const tsize = ticket.getByTestId("size-result");
+await tsize.waitFor({ timeout: 10000 });
+check("trailing stop: sizing uses where the trail starts",
+      /Trailing stop starts at/.test((await tsize.textContent()) ?? ""), ((await tsize.textContent()) ?? "").slice(0, 90));
+await ticket.getByLabel("Order note").fill("e2e: trailing stop 1%");
+await ticket.locator("button.submit").click();
+await decision.getByText(/^Accepted/).waitFor({ timeout: 10000 });
+check("trailing stop: the risk engine checks it and lists it",
+      (await decision.locator('li[data-check="trailing_stop"]').count()) === 1
+      && (await decision.locator("li.fail").count()) === 0);
+await page.getByRole("tab", { name: /Positions/ }).click();
+const ttag = page.getByLabel("Open positions").getByTestId("trail-tag");
+await ttag.waitFor({ timeout: 10000 });
+const workingTrail = page.getByLabel("Working orders").locator('[data-order-role="stop_loss"] .tag.trail');
+await workingTrail.first().waitFor({ timeout: 10000 });
+check("trailing stop: position and its working stop-loss show the trail",
+      /trails 1%/.test((await ttag.textContent()) ?? "") && /trails 1%/.test((await workingTrail.first().textContent()) ?? ""));
+const trailRow = ttag.locator("xpath=ancestor::tr");
+await trailRow.getByRole("button", { name: "Edit" }).click();
+await page.getByLabel("Take-profit for BTC/USD").fill(px(Number((await lastQ()).ask) * 1.05));
+await page.getByRole("button", { name: "Save levels" }).click();
+await page.getByLabel("Take-profit for BTC/USD").waitFor({ state: "detached", timeout: 10000 });
+check("trailing stop: editing only the target keeps the trail",
+      /trails 1%/.test((await ttag.textContent()) ?? ""));
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.screenshot({ path: `${OUT}/f1-01-trailing-stop.png`, fullPage: true });
+await page.getByRole("link", { name: "Charts" }).click();
+await pane(0).locator(".chart-host canvas").first().waitFor({ timeout: 15000 });
+await page.waitForTimeout(3000);
+await page.screenshot({ path: `${OUT}/f1-02-trailing-stop-chart.png` });
+await page.getByRole("link", { name: "Paper Trading" }).click();
+await page.getByRole("tab", { name: /Positions/ }).click();
+await page.getByLabel("Open positions").getByRole("button", { name: "Close…" }).first().click();
+await page.getByRole("button", { name: /^Close all/ }).click();
+await page.getByLabel("Open positions").getByText("BTC/USD").first().waitFor({ state: "detached", timeout: 10000 });
+check("trailing stop: closing the position cancels its trailing stop (OCO)",
+      (await (await req.get(`${BASE}/api/paper/orders?status=working`)).json()).length === 0);
 
 const mobile = await browser.newContext({ ...devices["iPhone 15"] });
 await mobile.addCookies(await ctx.cookies());

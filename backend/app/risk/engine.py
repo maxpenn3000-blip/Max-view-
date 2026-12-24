@@ -32,10 +32,13 @@ from app.execution.fills import (
     Fill,
     OrderType,
     Touch,
+    TrailKind,
     evaluate,
     expected_entry,
+    opposite,
     q,
     touch,
+    trail_level,
 )
 from app.persistence.models import (
     AccountSession,
@@ -100,6 +103,21 @@ class OrderRequest:
     client_order_id: str | None = None
     detection_id: str | None = None
     note: str | None = None
+    trail: Trail | None = None  # the stop-loss trails (stop_loss is then derived from it)
+
+
+@dataclass(frozen=True)
+class Trail:
+    kind: TrailKind
+    value: Decimal
+
+    def describe(self) -> str:
+        return f"{self.value}%" if self.kind == "percent" else f"{self.value}"
+
+
+#: A trailing stop's moves are written to the risk log at most this often per order. The
+#: order row always holds the current stop and best price, and each fill records both.
+TRAIL_LOG_EVERY = timedelta(seconds=60)
 
 
 @dataclass
@@ -149,6 +167,7 @@ class WatchOrder:
     limit: Decimal | None
     stop: Decimal | None
     armed: bool
+    trail_ref: Decimal | None = None  # set on trailing stop-losses
 
 
 @dataclass(frozen=True)
@@ -171,6 +190,14 @@ class WatchList:
         return any(evaluate(o.side, o.type, t, self.cost, limit=o.limit, stop=o.stop,
                             armed=o.armed) is not None
                    for o in self.orders.get(symbol, []) if o.type != "market")
+
+    def would_trail(self, symbol: str, qs: QuoteSnap) -> bool:
+        """A trailing stop for ``symbol`` sees a new best exit price on this quote."""
+        t = touch(qs.bid, qs.ask, qs.last, self.settings.model_spread_bps)
+        if t is None:
+            return False
+        return any((t.bid > o.trail_ref) if o.side == "sell" else (t.ask < o.trail_ref)
+                   for o in self.orders.get(symbol, []) if o.trail_ref is not None)
 
 
 def snap_from_quote(symbol: str, quote: Quote) -> QuoteSnap:
@@ -241,6 +268,8 @@ class RiskEngine:
                  clock: Callable[[], datetime] = lambda: datetime.now(UTC)) -> None:
         self.sm, self.redis, self.clock = sm, redis, clock
         self.starting_balance = starting_balance
+        # order id -> (when last logged, stop at that time, moves since)
+        self._trail_log: dict[uuid.UUID, tuple[datetime, Decimal, int]] = {}
 
     # ------------------------------------------------------------------ plumbing
     async def ensure_account(self) -> None:
@@ -487,6 +516,18 @@ class RiskEngine:
             # take-profit can't sit inside the entry fill and the risk isn't understated.
             entry = expected_entry(req.side, req.type, t, cost_model(s),
                                    limit=req.limit_price, stop=req.stop_price)
+            stop_loss = req.stop_loss
+            trail_bad: Check | None = None
+            if req.trail is not None and entry is not None:
+                # Checked exactly like a fixed stop at the trail distance from the expected
+                # fill; after the fill the stop only tightens.
+                stop_loss = trail_level(opposite(req.side), entry, req.trail.kind,
+                                        req.trail.value)
+                if stop_loss <= 0:
+                    trail_bad = Check("trailing_stop", False,
+                                      "The trail distance is larger than the price",
+                                      req.trail.describe(), str(entry))
+                    stop_loss = None
             if entry is None:
                 checks = [Check("not_locked_out", lockout is None,
                                 f"Locked out: {lockout.message}" if lockout else
@@ -496,7 +537,7 @@ class RiskEngine:
                 fx = fx_to_usd(sp.currency, mids(quotes))
                 intent = OrderIntent(
                     asset_class=inst.asset_class, side=req.side, qty=req.qty, entry=entry,
-                    stop_loss=req.stop_loss, take_profit=req.take_profit,
+                    stop_loss=stop_loss, take_profit=req.take_profit,
                     multiplier=sp.multiplier, qty_step=sp.qty_step, fx=fx,
                     tradable=sp.tradable, untradable_reason=sp.reason)
                 view = AccountView(equity=val.equity, session_start_equity=start_eq,
@@ -504,12 +545,20 @@ class RiskEngine:
                                    lockout=lockout.message if lockout else None,
                                    valuation_note=val.note)
                 checks = pre_trade(intent, view, s, qi)
+                if req.trail is not None:
+                    checks.insert(0, trail_bad or Check(
+                        "trailing_stop", True,
+                        f"Trailing stop {req.trail.describe()} behind the best price; starts "
+                        f"at {stop_loss} from the expected fill and only tightens",
+                        req.trail.describe(), str(entry)))
             ok = accepted(checks)
             order = PaperOrder(
                 id=uuid.uuid4(), account_id=acct.id, instrument_id=inst.id, instrument=inst,
                 client_order_id=req.client_order_id, side=req.side, type=req.type, role="entry",
                 qty=req.qty, limit_price=req.limit_price, stop_price=req.stop_price,
-                sl_price=req.stop_loss, tp_price=req.take_profit,
+                sl_price=stop_loss, tp_price=req.take_profit,
+                trail_kind=req.trail.kind if req.trail else None,
+                trail_value=req.trail.value if req.trail else None,
                 status="working" if ok else "rejected", reason=first_failure(checks),
                 detection_id=req.detection_id, note=req.note, created_at=now, updated_at=now)
             db.add(order)
@@ -522,7 +571,9 @@ class RiskEngine:
                         symbol=inst.symbol, order_id=order.id, checks=checks, detail={
                             "side": req.side, "type": req.type, "qty": str(req.qty),
                             "limit": str(req.limit_price), "stop": str(req.stop_price),
-                            "stop_loss": str(req.stop_loss), "take_profit": str(req.take_profit),
+                            "stop_loss": str(stop_loss), "take_profit": str(req.take_profit),
+                            "trail": None if req.trail is None else {
+                                "kind": req.trail.kind, "value": str(req.trail.value)},
                             "equity": str(val.equity), "quote": quote_detail,
                             "detection_id": req.detection_id})
             position = None
@@ -625,7 +676,11 @@ class RiskEngine:
         return Result(True, f"Closed {want} at {f.price}", checks, order, pos)
 
     async def modify(self, position_id: uuid.UUID, stop_loss: Decimal | None,
-                     take_profit: Decimal | None) -> Result:
+                     take_profit: Decimal | None, trail: Trail | None = None) -> Result:
+        """Set the position's exits. With ``trail`` the stop-loss trails: it starts the trail
+        distance from the current exit price (bid for a long, ask for a short) and is checked
+        like any new stop. Re-sending the trail a stop already has keeps it where it is, so
+        editing only the target never resets (and so loosens) a trailing stop."""
         await self._ensure_account()
         now = self.clock()
         async with self.sm() as db:
@@ -638,7 +693,38 @@ class RiskEngine:
             ref = (t.bid if pos.side == "long" else t.ask) if t else pos.mark_price
             side = "buy" if pos.side == "long" else "sell"
             checks: list[Check] = []
-            if stop_loss is None:
+            current_sl = [o for o in await broker.exit_orders(db, pos) if o.role == "stop_loss"]
+            keep_trail = (trail is not None and bool(current_sl)
+                          and current_sl[0].trail_kind == trail.kind
+                          and current_sl[0].trail_value == trail.value)
+            tr: broker.TrailSpec | None = None
+            if trail is not None:
+                if keep_trail:
+                    stop_loss = current_sl[0].stop_price
+                    tr = broker.TrailSpec(trail.kind, trail.value,
+                                          current_sl[0].trail_ref or ref)  # type: ignore[arg-type]
+                    checks.append(Check("trailing_stop", True,
+                                        f"Trailing stop {trail.describe()} unchanged; stays "
+                                        f"at {stop_loss}", trail.describe(), str(ref)))
+                elif t is None:
+                    checks.append(Check("trailing_stop", False, "A trailing stop needs a live "
+                                        "quote to start from", trail.describe(), None))
+                    stop_loss = None
+                else:
+                    stop_loss = trail_level(broker.exit_side(pos), ref, trail.kind, trail.value)
+                    tr = broker.TrailSpec(trail.kind, trail.value, ref)
+                    ok_px = stop_loss > 0
+                    checks.append(Check("trailing_stop", ok_px,
+                                        f"Trailing stop {trail.describe()} behind the best "
+                                        f"price; starts at {stop_loss} and only tightens"
+                                        if ok_px else
+                                        "The trail distance is larger than the price",
+                                        trail.describe(), str(ref)))
+                    if not ok_px:
+                        stop_loss = None
+            if trail is not None and stop_loss is None:
+                pass  # the trailing check above failed and says why
+            elif stop_loss is None:
                 checks.append(Check("stop_loss", not s.require_stop_loss,
                                     "A stop-loss is required by your risk settings"
                                     if s.require_stop_loss else "Stop-loss removed"))
@@ -649,8 +735,7 @@ class RiskEngine:
                                     if ok else "That stop is through the current price and "
                                     "would fill at once; close the position instead",
                                     str(stop_loss), str(ref)))
-                current = [o for o in await broker.exit_orders(db, pos) if o.role == "stop_loss"]
-                old_stop = current[0].stop_price if current else None
+                old_stop = current_sl[0].stop_price if current_sl else None
                 fx = fx_to_usd(pos.currency, mids(quotes)) or pos.fx_entry
                 new_risk = (pos.entry_price - stop_loss) * pos.qty * pos.multiplier * fx
                 if pos.side == "short":
@@ -674,14 +759,19 @@ class RiskEngine:
                                     "instead", str(take_profit), str(ref)))
             ok = accepted(checks)
             if ok:
-                await broker.set_exit(db, pos, "stop_loss", stop_loss, now)
+                if not keep_trail:
+                    await broker.set_exit(db, pos, "stop_loss", stop_loss, now, tr)
                 await broker.set_exit(db, pos, "take_profit", take_profit, now)
             self._event(db, acct, "position.modified" if ok else "position.modify_rejected", ok,
                         f"Stop {stop_loss}, target {take_profit}" if ok else
                         f"Modification rejected: {first_failure(checks)}", symbol=sym,
                         checks=checks, detail={"position_id": str(pos.id),
                                                "stop_loss": str(stop_loss),
-                                               "take_profit": str(take_profit)})
+                                               "take_profit": str(take_profit),
+                                               "trail": None if trail is None else {
+                                                   "kind": trail.kind,
+                                                   "value": str(trail.value),
+                                                   "from": str(tr.ref) if tr else None}})
             await db.commit()
         if ok:
             await self._publish("modify")
@@ -713,10 +803,11 @@ class RiskEngine:
         await self._publish("cancel")
         return Result(True, "Cancelled", order=order)
 
-    async def size(self, symbol: str, side: Literal["buy", "sell"], stop: Decimal,
+    async def size(self, symbol: str, side: Literal["buy", "sell"], stop: Decimal | None,
                    entry: Decimal | None, risk_pct: Decimal | None, *,
                    otype: OrderType = "market", limit: Decimal | None = None,
-                   stop_price: Decimal | None = None) -> tuple[SizeResult, dict]:
+                   stop_price: Decimal | None = None,
+                   trail: Trail | None = None) -> tuple[SizeResult, dict]:
         """Position-size suggestion. Uses at most the configured risk per trade. Without an
         explicit entry it sizes from where the order is expected to fill (as submit checks)."""
         await self._ensure_account()
@@ -735,6 +826,12 @@ class RiskEngine:
                 raise Conflict("no live quote to size from; enter an entry price"
                                if otype == "market" else
                                f"a {otype} order needs its trigger/limit price to size from")
+        if trail is not None:  # sized from where the trailing stop starts, as submit checks
+            stop = trail_level(opposite(side), entry, trail.kind, trail.value)
+            if stop <= 0:
+                raise Conflict("the trail distance is larger than the price")
+        if stop is None:
+            raise Conflict("a stop-loss or a trailing stop is needed to size from")
         if not stop_side_ok(side, entry, stop):
             raise Conflict(f"a {side} stop must be {'below' if side == 'buy' else 'above'} "
                            f"the entry {entry}")
@@ -745,7 +842,7 @@ class RiskEngine:
         r = size(equity=val.equity, risk_pct=used, entry=entry, stop=stop,
                  multiplier=sp.multiplier, fx=fx, step=sp.qty_step,
                  slippage_bps=s.slippage_bps, fee_bps=s.fee_bps)
-        return r, {"entry": entry, "risk_pct": used, "equity": val.equity, "fx": fx,
+        return r, {"entry": entry, "stop": stop, "risk_pct": used, "equity": val.equity, "fx": fx,
                    "multiplier": sp.multiplier, "qty_step": sp.qty_step}
 
     # ------------------------------------------------------------------ account / settings
@@ -893,7 +990,7 @@ class RiskEngine:
         for o in orders:
             by_sym.setdefault(o.instrument.symbol, []).append(WatchOrder(
                 o.id, o.side, o.type, o.role, o.limit_price, o.stop_price,  # type: ignore[arg-type]
-                o.armed))
+                o.armed, o.trail_ref if o.trail_kind else None))
         return WatchList(by_sym, pos_syms, fx_syms, cost_model(s), s)
 
     async def on_quote(self, symbol: str, qs: QuoteSnap) -> int:
@@ -916,6 +1013,10 @@ class RiskEngine:
             orders.sort(key=lambda o: 0 if o.role in ("stop_loss", "take_profit") else 1)
             quotes: dict[str, QuoteSnap] | None = None
             cost = cost_model(s)
+            for o in orders:  # trailing stops follow this quote before anything fills on it
+                moved = broker.ratchet(o, t, now)
+                if moved is not None:
+                    self._log_trail(db, acct, o, symbol, moved, qs, now)
             for o in orders:
                 if o.status != "working":
                     continue  # cancelled by an OCO sibling on this same quote
@@ -952,14 +1053,19 @@ class RiskEngine:
                 fx = fx_to_usd(pos.currency, mids(quotes)) or pos.fx_entry
                 realized = await broker.reduce_position(db, acct, o, pos, res, o.qty, qs,
                                                         fx=fx, cost=cost, now=now)
-                label = "Stop-loss" if o.role == "stop_loss" else "Take-profit"
+                label = ("Trailing stop" if o.trail_kind else "Stop-loss"
+                         ) if o.role == "stop_loss" else "Take-profit"
+                self._trail_log.pop(o.id, None)
                 self._event(db, acct, f"{o.role}.filled", True,
                             f"{label} filled: {o.qty} {symbol} at {res.price} "
                             f"({usd(realized)} before fees)", symbol=symbol, order_id=o.id,
                             detail={"position_id": str(pos.id), "price": str(res.price),
                                     "trigger": str(o.stop_price or o.limit_price),
                                     "realized": str(realized), "basis": res.basis,
-                                    "quote_as_of": qs.as_of.isoformat()})
+                                    "quote_as_of": qs.as_of.isoformat(),
+                                    "trail": None if not o.trail_kind else {
+                                        "kind": o.trail_kind, "value": str(o.trail_value),
+                                        "best_price": str(o.trail_ref)}})
                 fills += 1
             positions = (await db.scalars(select(PaperPosition).where(
                 PaperPosition.account_id == acct.id, PaperPosition.status == "open",
@@ -975,6 +1081,26 @@ class RiskEngine:
         if fills:
             await self._publish("fill")
         return fills
+
+    def _log_trail(self, db: AsyncSession, acct: PaperAccount, o: PaperOrder, symbol: str,
+                   moved: tuple[Decimal, Decimal], qs: QuoteSnap, now: datetime) -> None:
+        """Record a trailing stop's moves, at most once per TRAIL_LOG_EVERY per order."""
+        last = self._trail_log.get(o.id)
+        if last is not None and now - last[0] < TRAIL_LOG_EVERY:
+            self._trail_log[o.id] = (last[0], last[1], last[2] + 1)
+            return
+        frm, n = (last[1], last[2] + 1) if last else (moved[0], 1)
+        self._trail_log[o.id] = (now, moved[1], 0)
+        if len(self._trail_log) > 10_000:
+            self._trail_log.clear()
+        self._event(db, acct, "stop_loss.trailed", True,
+                    f"Trailing stop moved {frm} → {moved[1]} ({n} move{'s' if n > 1 else ''}; "
+                    f"best price {o.trail_ref})", symbol=symbol, order_id=o.id,
+                    detail={"position_id": str(o.position_id), "from": str(frm),
+                            "to": str(moved[1]), "moves": n, "best_price": str(o.trail_ref),
+                            "trail": {"kind": o.trail_kind, "value": str(o.trail_value)},
+                            "quote": {"bid": str(qs.bid), "ask": str(qs.ask),
+                                      "source": qs.source, "as_of": qs.as_of.isoformat()}})
 
     async def check(self) -> dict[str, Any]:
         """Periodic: apply due settings, open the session baseline, enforce the daily-loss

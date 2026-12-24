@@ -152,3 +152,46 @@ describe("check value formatting", () => {
     expect(trim(null)).toBe(null);
   });
 });
+
+describe("trailing stops", () => {
+  it("labels the distance", async () => {
+    const { trailText, trailBody } = await import("./Trail");
+    expect(trailText({ kind: "amount", value: "1000.0000000000" })).toBe("trails 1,000");
+    expect(trailText({ kind: "percent", value: "1.5000000000" })).toBe("trails 1.5%");
+    expect(trailBody("percent", " 2 ")).toEqual({ kind: "percent", value: "2" });
+    expect(trailBody("amount", "  ")).toBeNull();
+  });
+
+  it("ticket sends a trailing stop instead of a fixed one", async () => {
+    serve();
+    renderWithProviders(<Paper />, "/paper");
+    await screen.findByLabelText("Ticket symbol");
+    fireEvent.change(screen.getByLabelText("Stop-loss"), { target: { value: "59000" } });
+    const group = screen.getByRole("group", { name: "Stop-loss stop type" });
+    fireEvent.click(within(group).getByRole("button", { name: "Trailing" }));
+    fireEvent.change(screen.getByLabelText("Stop-loss trail distance"), { target: { value: "1.5" } });
+    fireEvent.change(screen.getByLabelText("Stop-loss trail unit"), { target: { value: "percent" } });
+    expect(screen.getByTestId("trail-hint")).toHaveTextContent("trails 1.5% behind the highest bid");
+    fireEvent.change(screen.getByLabelText("Quantity"), { target: { value: "0.5" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Buy 0\.5 BTC\/USD/ }));
+    await screen.findByTestId("order-decision");
+    const order = posted.find((p) => p.url === "/api/paper/orders")!;
+    expect(order.body).toMatchObject({ stop_loss: null, trailing_stop: { kind: "percent", value: "1.5" } });
+  });
+
+  it("an open trailing position shows its trail and keeps it when only the target is edited", async () => {
+    const pos = { ...account.positions[0]!, stop_loss: "59600",
+                  trailing_stop: { kind: "amount" as const, value: "800.0000000000", best_price: "60400" } };
+    serve({ "/api/paper/account": { ...account, positions: [pos] } });
+    renderWithProviders(<Paper />, "/paper");
+    expect(await screen.findByTestId("trail-tag")).toHaveTextContent("trails 800");
+    const row = screen.getByTestId("trail-tag").closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    expect(screen.getByLabelText("Stop-loss for BTC/USD trail distance")).toHaveValue("800");
+    fireEvent.change(screen.getByLabelText("Take-profit for BTC/USD"), { target: { value: "64000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save levels" }));
+    await waitFor(() => expect(posted.some((p) => p.url === "/api/paper/positions/p1")).toBe(true));
+    expect(posted.find((p) => p.url === "/api/paper/positions/p1")!.body).toEqual({
+      trailing_stop: { kind: "amount", value: "800" }, take_profit: "64000" });
+  });
+});

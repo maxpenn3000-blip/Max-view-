@@ -3,7 +3,9 @@
 Personal multi-market trading terminal: forex, stocks, ETFs, futures, commodities, indices
 and crypto. Analysis and **paper trading only**: no live-broker code exists in this codebase.
 
-**Status:** all seven milestones are complete. Milestone 7 hardened the stack:
+**Status:** all seven milestones are complete; deferred features are under way, starting
+with **trailing stop-losses** (by price or %, risk-checked, tighten-only, live quotes only).
+Milestone 7 hardened the stack:
 - **Security review** with 10 findings fixed: secrets redacted from logs, same-origin checks,
   server-side sign-out and "Sign out everywhere", a per-client login limit, a strict CSP, and
   unprivileged read-only containers.
@@ -20,6 +22,8 @@ None of it is a trading signal. Crypto works with no keys (Coinbase, Kraken fall
 US stocks/ETFs and FRED indices activate when you add free keys to `.env`.
 See [docs/STATUS.md](docs/STATUS.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) ·
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) · [docs/SECURITY.md](docs/SECURITY.md) · [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+![Trailing stop on a paper position](docs/screenshots/f1-01-trailing-stop.png)
 
 ![Paper trading: ticket with every risk check](docs/screenshots/m6-01-paper-ticket.png)
 

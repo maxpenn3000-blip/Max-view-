@@ -282,3 +282,53 @@ def test_stats_and_drawdown() -> None:
     empty = compute([], [])
     assert empty.win_rate is None and empty.profit_factor is None and empty.expectancy is None
     assert max_drawdown([D(5)]) == (D(0), None)
+
+
+# ---------------------------------------------------------------- trailing stops
+def test_trailing_stop_follows_new_highs_and_never_loosens() -> None:
+    from app.execution.fills import Touch, trail, trail_level
+
+    q = lambda b, a: Touch(D(b), D(a), "quoted")  # noqa: E731
+    assert trail_level("sell", D(100), "amount", D(5)) == D(95)
+    assert trail_level("buy", D(100), "percent", D(2)) == D(102)
+    # long (sell stop): ref 100, stop 95, trail 5
+    assert trail("sell", q(99, 100), "amount", D(5), D(100), D(95)) is None  # no new high
+    assert trail("sell", q(104, 105), "amount", D(5), D(100), D(95)) == (D(104), D(99))
+    # price falls back: nothing moves (the stop stays at 99)
+    assert trail("sell", q(101, 102), "amount", D(5), D(104), D(99)) is None
+    # new best bid, but a tighter stop already exists: ref moves, stop is kept
+    assert trail("sell", q(104.5, 105), "amount", D(5), D(104), D(100)) == (D(104.5), D(100))
+    # short (buy stop) follows the lowest ask
+    assert trail("buy", q(89, 90), "percent", D(10), D(100), D(110)) == (D(90), D(99))
+
+
+def test_trailing_distance_must_be_positive() -> None:
+    from app.execution.fills import trail_level
+
+    with pytest.raises(ValueError):
+        trail_level("sell", D(100), "amount", D(0))
+
+
+@settings(max_examples=300, deadline=None)
+@given(side=st.sampled_from(["sell", "buy"]), kind=st.sampled_from(["amount", "percent"]),
+       dist=st.decimals(min_value=D("0.01"), max_value=D(20), places=2),
+       moves=st.lists(st.decimals(min_value=D(-5), max_value=D(5), places=2), max_size=60))
+def test_trailing_stop_properties(side: str, kind: str, dist: D, moves: list[D]) -> None:
+    """Over any real price path: the stop only tightens, and every move leaves it on the
+    protective side of the price that caused it (so the move itself never fills it)."""
+    from app.execution.fills import Touch, trail, trail_level
+
+    px = D(100)
+    ref = px
+    stop = trail_level(side, ref, kind, dist)  # type: ignore[arg-type]
+    for m in moves:
+        px = max(D(1), px + m)
+        t = Touch(px, px + D("0.1"), "quoted")
+        res = trail(side, t, kind, dist, ref, stop)  # type: ignore[arg-type]
+        if res is None:
+            continue
+        new_ref, new_stop = res
+        assert (new_stop >= stop) if side == "sell" else (new_stop <= stop)
+        assert (new_stop < t.bid) if side == "sell" else (new_stop > t.ask)
+        assert (new_ref > ref) if side == "sell" else (new_ref < ref)
+        ref, stop = new_ref, new_stop

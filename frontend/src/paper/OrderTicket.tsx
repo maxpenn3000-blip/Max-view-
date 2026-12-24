@@ -6,6 +6,7 @@ import { fmtPrice } from "../charts/data";
 import { FeedBadge } from "../components/FeedBadge";
 import { useQuote } from "../realtime/useQuote";
 import { Checks } from "./Checks";
+import { StopInput, type StopMode, type TrailKind, trailBody, trailText } from "./Trail";
 import { money, newClientId, num } from "./usePaper";
 
 export interface TicketDefaults {
@@ -37,6 +38,9 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
   const [limit, setLimit] = useState(defaults.entry ?? "");
   const [stop, setStop] = useState("");
   const [sl, setSl] = useState(defaults.stop_loss ?? "");
+  const [stopMode, setStopMode] = useState<StopMode>("fixed");
+  const [trailKind, setTrailKind] = useState<TrailKind>("amount");
+  const [trailValue, setTrailValue] = useState("");
   const [tp, setTp] = useState(defaults.take_profit ?? "");
   const [note, setNote] = useState(defaults.note ?? "");
   const [riskPct, setRiskPct] = useState("");
@@ -52,12 +56,14 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
 
   const needLimit = type === "limit" || type === "stop_limit";
   const needStop = type === "stop" || type === "stop_limit";
+  const trailing = stopMode === "trailing" ? trailBody(trailKind, trailValue) : null;
+  const stopLoss = stopMode === "fixed" ? clean(sl) : null;
 
   const sizeM = useMutation({
     mutationFn: () => api<SizeSuggestion>("/api/paper/size", {
       method: "POST",
       body: JSON.stringify({
-        symbol, side, stop: clean(sl),
+        symbol, side, stop: stopLoss, trailing_stop: trailing,
         // the server derives the expected fill (incl. slippage) from the order itself
         type, limit_price: needLimit ? clean(limit) : null, stop_price: needStop ? clean(stop) : null,
         risk_pct: clean(riskPct),
@@ -73,7 +79,7 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
         symbol, side, type, qty: clean(qty),
         limit_price: needLimit ? clean(limit) : null,
         stop_price: needStop ? clean(stop) : null,
-        stop_loss: clean(sl), take_profit: clean(tp),
+        stop_loss: stopLoss, trailing_stop: trailing, take_profit: clean(tp),
         client_order_id: clientId.current,
         detection_id: defaults.detection_id ?? null, note: clean(note),
       }),
@@ -130,8 +136,8 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
           <input aria-label="Stop price" inputMode="decimal" value={stop} onChange={(e) => setStop(e.target.value)} /></label>}
         {needLimit && <label className="field"><span>Limit price</span>
           <input aria-label="Limit price" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} /></label>}
-        <label className="field"><span>Stop-loss</span>
-          <input aria-label="Stop-loss" inputMode="decimal" value={sl} onChange={(e) => setSl(e.target.value)} /></label>
+        <StopInput id="Stop-loss" mode={stopMode} onMode={setStopMode} fixed={sl} onFixed={setSl}
+                   kind={trailKind} onKind={setTrailKind} value={trailValue} onValue={setTrailValue} />
         <label className="field"><span>Take-profit</span>
           <input aria-label="Take-profit" inputMode="decimal" value={tp} onChange={(e) => setTp(e.target.value)} /></label>
         <label className="field"><span>Quantity</span>
@@ -140,10 +146,17 @@ export function OrderTicket({ defaults }: { defaults: TicketDefaults }) {
           <input aria-label="Risk percent" inputMode="decimal" placeholder="limit" value={riskPct}
                  onChange={(e) => setRiskPct(e.target.value)} /></label>
       </div>
-      <button type="button" className="secondary sm" disabled={!clean(sl) || sizeM.isPending}
+      {trailing && (
+        <p className="small muted" data-testid="trail-hint">
+          Stop {trailText(trailing)} behind the {side === "buy" ? "highest bid" : "lowest ask"} after the fill:
+          it starts that far from the fill, only tightens, and moves on live quotes only.
+        </p>
+      )}
+      <button type="button" className="secondary sm" disabled={!(stopLoss || trailing) || sizeM.isPending}
               onClick={() => sizeM.mutate()}>Size from stop-loss</button>
       {sizeM.data && (
         <p className="small muted" data-testid="size-result">
+          {trailing && <>Trailing stop starts at {num(sizeM.data.stop)}. </>}
           {num(sizeM.data.qty)} units risks {money(sizeM.data.risk_at_qty)} of a {money(sizeM.data.risk_budget)} budget
           ({num(sizeM.data.risk_pct, 2)}% of {money(sizeM.data.equity)}) · {sizeM.data.note}
         </p>

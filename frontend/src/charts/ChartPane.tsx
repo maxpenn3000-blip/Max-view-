@@ -322,7 +322,7 @@ export function ChartPane({ index, pane, onChange, sync, syncEnabled }: Props) {
         price: Number(price), color, lineStyle: style, lineWidth: 1, axisLabelVisible: true, title }));
     };
     mk(paperPos.entry_price, "#9aa7b8", LineStyle.Solid, `${label} entry`);
-    mk(paperPos.stop_loss, "#eb6263", LineStyle.Dashed, "SL");
+    mk(paperPos.stop_loss, "#eb6263", LineStyle.Dashed, paperPos.trailing_stop ? "Trail SL" : "SL");
     mk(paperPos.take_profit, "#519ced", LineStyle.Dashed, "TP");
   }, [paperPos, replay, kind, symbol]);
 

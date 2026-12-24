@@ -323,6 +323,12 @@ class PaperOrder(Base):
         CheckConstraint("qty > 0", name="ck_order_qty"),
         UniqueConstraint("account_id", "client_order_id", name="uq_order_client_id"),
         Index("ix_paper_orders_working", "account_id", "status"),
+        CheckConstraint("trail_kind IS NULL OR trail_kind IN ('amount', 'percent')",
+                        name="ck_order_trail_kind"),
+        CheckConstraint("(trail_kind IS NULL) = (trail_value IS NULL)", name="ck_order_trail"),
+        CheckConstraint("trail_value IS NULL OR (trail_value > 0 AND "
+                        "(trail_kind = 'amount' OR trail_value < 100))",
+                        name="ck_order_trail_value"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True,
@@ -339,6 +345,12 @@ class PaperOrder(Base):
     armed: Mapped[bool] = mapped_column(Boolean, default=False)
     sl_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))  # bracket, entries only
     tp_price: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    # Trailing stop. On a stop_loss order: it trails, ``trail_ref`` is the best exit price
+    # seen (highest bid / lowest ask) and ``stop_price`` the current stop. On an entry order:
+    # the stop-loss it will get when filled trails (``trail_ref`` unused).
+    trail_kind: Mapped[str | None] = mapped_column(String(8))  # amount | percent
+    trail_value: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
+    trail_ref: Mapped[Decimal | None] = mapped_column(Numeric(24, 10))
     position_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("paper_positions.id", ondelete="CASCADE"))
     status: Mapped[str] = mapped_column(String(10))

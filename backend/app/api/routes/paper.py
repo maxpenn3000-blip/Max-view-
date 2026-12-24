@@ -24,7 +24,7 @@ from app.persistence.models import (
     RiskEvent,
 )
 from app.risk import execution_mode
-from app.risk.engine import Conflict, NotFound, OrderRequest, Result, RiskEngine
+from app.risk.engine import Conflict, NotFound, OrderRequest, Result, RiskEngine, Trail
 from app.risk.rules import RiskSettings, checks_json
 
 router = APIRouter(prefix="/api", tags=["paper"], dependencies=[Depends(require_owner)])
@@ -49,6 +49,22 @@ async def _call(coro: Any) -> Any:
         raise HTTPException(409, str(exc)) from exc
 
 
+class TrailIn(BaseModel):
+    """A trailing stop-loss: ``value`` is a price distance (``amount``) or a percentage."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["amount", "percent"]
+    value: Decimal = Field(gt=0, max_digits=24, decimal_places=10)
+
+    @model_validator(mode="after")
+    def _range(self) -> TrailIn:
+        if self.kind == "percent" and self.value >= 50:
+            raise ValueError("a trailing percentage must be below 50")
+        return self
+
+    def spec(self) -> Trail:
+        return Trail(self.kind, self.value)
+
+
 class OrderIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -60,6 +76,7 @@ class OrderIn(BaseModel):
     stop_price: Decimal | None = Price
     stop_loss: Decimal | None = Price
     take_profit: Decimal | None = Price
+    trailing_stop: TrailIn | None = None  # instead of a fixed stop_loss
     client_order_id: str | None = Field(default=None, min_length=8, max_length=64,
                                         pattern=r"^[A-Za-z0-9_-]+$")
     detection_id: str | None = Field(default=None, max_length=200)
@@ -73,6 +90,8 @@ class OrderIn(BaseModel):
             raise ValueError("limit_price is required for limit and stop-limit orders only")
         if need_stop != (self.stop_price is not None):
             raise ValueError("stop_price is required for stop and stop-limit orders only")
+        if self.trailing_stop is not None and self.stop_loss is not None:
+            raise ValueError("give either stop_loss or trailing_stop, not both")
         return self
 
 
@@ -81,9 +100,16 @@ def order_out(o: PaperOrder) -> dict[str, Any]:
             "role": o.role, "qty": s(o.qty), "limit_price": s(o.limit_price),
             "stop_price": s(o.stop_price), "armed": o.armed, "stop_loss": s(o.sl_price),
             "take_profit": s(o.tp_price), "position_id": s(o.position_id), "status": o.status,
+            "trailing": trail_out(o),
             "reason": o.reason, "detection_id": o.detection_id, "note": o.note,
             "created_at": o.created_at, "updated_at": o.updated_at, "filled_at": o.filled_at,
             "client_order_id": o.client_order_id}
+
+
+def trail_out(o: PaperOrder | None) -> dict[str, Any] | None:
+    if o is None or not o.trail_kind:
+        return None
+    return {"kind": o.trail_kind, "value": s(o.trail_value), "best_price": s(o.trail_ref)}
 
 
 def position_out(p: PaperPosition, extra: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -136,6 +162,7 @@ async def account(eng: RiskEngine = Depends(engine)) -> dict[str, Any]:
             "open_r": s(open_r.quantize(Decimal("0.01")) if open_r is not None else None),
             "stop_loss": s(sl.stop_price) if sl else None,
             "stop_loss_order": str(sl.id) if sl else None,
+            "trailing_stop": trail_out(sl),
             "take_profit": s(tp.limit_price) if tp else None,
             "take_profit_order": str(tp.id) if tp else None}))
     lo = o["lockout"]
@@ -170,7 +197,8 @@ async def reset(body: ResetIn, eng: RiskEngine = Depends(engine)) -> dict[str, A
 # ---------------------------------------------------------------- orders
 @router.post("/paper/orders")
 async def submit(body: OrderIn, eng: RiskEngine = Depends(engine)) -> dict[str, Any]:
-    req = OrderRequest(**body.model_dump())
+    data = body.model_dump(exclude={"trailing_stop"})
+    req = OrderRequest(**data, trail=body.trailing_stop.spec() if body.trailing_stop else None)
     return result_out(await _call(eng.submit(req)))
 
 
@@ -200,6 +228,13 @@ class ModifyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     stop_loss: Decimal | None = Price
     take_profit: Decimal | None = Price
+    trailing_stop: TrailIn | None = None  # instead of a fixed stop_loss
+
+    @model_validator(mode="after")
+    def _one_stop(self) -> ModifyIn:
+        if self.trailing_stop is not None and self.stop_loss is not None:
+            raise ValueError("give either stop_loss or trailing_stop, not both")
+        return self
 
 
 @router.post("/paper/positions/{position_id}/close")
@@ -211,7 +246,9 @@ async def close(position_id: uuid.UUID, body: CloseIn,
 @router.patch("/paper/positions/{position_id}")
 async def modify(position_id: uuid.UUID, body: ModifyIn,
                  eng: RiskEngine = Depends(engine)) -> dict[str, Any]:
-    return result_out(await _call(eng.modify(position_id, body.stop_loss, body.take_profit)))
+    trail = body.trailing_stop.spec() if body.trailing_stop else None
+    return result_out(await _call(eng.modify(position_id, body.stop_loss, body.take_profit,
+                                             trail)))
 
 
 @router.get("/paper/positions")
@@ -268,7 +305,8 @@ async def stats(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
 class SizeIn(BaseModel):
     symbol: str = Field(min_length=1, max_length=32)
     side: Literal["buy", "sell"]
-    stop: Decimal = Field(gt=0, max_digits=24, decimal_places=10)
+    stop: Decimal | None = Price  # or trailing_stop
+    trailing_stop: TrailIn | None = None
     entry: Decimal | None = Price  # explicit planned entry; else derived from the order below
     type: Literal["market", "limit", "stop", "stop_limit"] = "market"
     limit_price: Decimal | None = Price
@@ -280,7 +318,8 @@ class SizeIn(BaseModel):
 async def position_size(body: SizeIn, eng: RiskEngine = Depends(engine)) -> dict[str, Any]:
     r, ctx = await _call(eng.size(body.symbol, body.side, body.stop, body.entry,
                                   body.risk_pct, otype=body.type, limit=body.limit_price,
-                                  stop_price=body.stop_price))
+                                  stop_price=body.stop_price,
+                                  trail=body.trailing_stop.spec() if body.trailing_stop else None))
     return {"qty": s(r.qty), "risk_budget": s(r.risk_budget), "risk_at_qty": s(r.risk_at_qty),
             "per_unit_risk": s(r.per_unit_risk), "notional": s(r.notional), "note": r.note,
             **{k: s(v) for k, v in ctx.items()}}

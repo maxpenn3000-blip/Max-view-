@@ -11,6 +11,10 @@ Order behaviour (no order book is simulated: an order fills in full or not at al
 * stop        triggers when the touch crosses the stop, fills at the touch plus adverse slippage
               (a gap through the stop fills at the gapped price, as it would in a market);
 * stop_limit  the stop arms a limit order; it fills only if the limit is still reachable.
+
+Trailing stops (protective stop-losses only): the stop follows the best exit price seen since
+it was set (the highest bid for a long's sell stop, the lowest ask for a short's buy stop) at
+a fixed distance or percentage, and only ever tightens. It then fills like any stop.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from typing import Literal
 
 Side = Literal["buy", "sell"]
 OrderType = Literal["market", "limit", "stop", "stop_limit"]
+TrailKind = Literal["amount", "percent"]
 PRICE_Q = Decimal("0.0000000001")
 BPS = Decimal(10_000)
 
@@ -128,6 +133,31 @@ def expected_entry(side: Side, otype: OrderType, t: Touch | None, cost: CostMode
     ref = stop if t is None else (max(stop, t.ask) if side == "buy" else min(stop, t.bid))
     slip = cost.slippage_bps / BPS
     return q(ref * (1 + slip) if side == "buy" else ref * (1 - slip))
+
+
+def trail_level(exit_side: Side, ref: Decimal, kind: TrailKind, value: Decimal) -> Decimal:
+    """The stop ``value`` (a price distance, or a percentage) away from ``ref`` on the
+    protective side: below it for a sell stop (long), above it for a buy stop (short)."""
+    if value <= 0:
+        raise ValueError("trail distance must be positive")
+    if kind == "percent":
+        f = value / 100
+        return q(ref * (1 - f) if exit_side == "sell" else ref * (1 + f))
+    return q(ref - value if exit_side == "sell" else ref + value)
+
+
+def trail(exit_side: Side, t: Touch, kind: TrailKind, value: Decimal, ref: Decimal,
+          stop: Decimal) -> tuple[Decimal, Decimal] | None:
+    """Ratchet a trailing stop on a quote. Returns the new (reference, stop), or None when
+    the quote sets no new best price. The stop never loosens, and since the distance is
+    positive it always stays on the protective side of the price that moved it."""
+    px = t.bid if exit_side == "sell" else t.ask
+    better = px > ref if exit_side == "sell" else px < ref
+    if not better:
+        return None
+    level = trail_level(exit_side, px, kind, value)
+    new_stop = max(stop, level) if exit_side == "sell" else min(stop, level)
+    return px, new_stop
 
 
 def fee(price: Decimal, qty: Decimal, multiplier: Decimal, cost: CostModel) -> Decimal:

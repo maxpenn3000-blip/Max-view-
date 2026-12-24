@@ -1,8 +1,8 @@
 """Paper-trading duties of the worker (all executed through app.risk.engine):
 
 * on every live quote for a watched symbol, cheaply pre-check whether a working order
-  (stop-loss, take-profit, limit, stop, stop-limit) would act; only then take the account
-  lock and let the risk engine execute it;
+  (stop-loss, take-profit, limit, stop, stop-limit) would act, or a trailing stop would
+  move; only then take the account lock and let the risk engine execute it;
 * refresh position marks every few seconds;
 * every few seconds, run the account check: scheduled settings, session baseline, daily-loss
   lockout and the equity curve.
@@ -52,7 +52,9 @@ class PaperWatcher:
         if symbol not in w.orders and not has_pos:
             return
         qs = snap_from_quote(symbol, quote)
-        hit = w.would_trigger(symbol, qs)
+        # A trailing stop's new best price is applied at once (and the in-memory copy
+        # reloaded), so the pre-check below always compares against the stop in the database.
+        hit = w.would_trigger(symbol, qs) or w.would_trail(symbol, qs)
         now = self.clock()
         mark_due = has_pos and now - self.last_mark.get(symbol, 0.0) >= MARK_SECONDS
         if not (hit or mark_due):
